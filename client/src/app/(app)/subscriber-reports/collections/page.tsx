@@ -369,6 +369,7 @@ export default function SubscriberReportPage() {
       headers = ['Transaction Type', 'Subscriber ID', 'Subscriber Name', 'Bill ID', 'Amount', 'Collection Date', 'Address', 'Connection Type', 'Received By', 'Collected By', 'Transaction ID'];
       rows = filteredData.map((item) => [
         item.transactionType,
+        item.internetId || '-', // Subscriber ID (was missing, so columns shifted left)
         item.subscriberName,
         item.billId || '',
         item.amount.toFixed(2),
@@ -383,6 +384,7 @@ export default function SubscriberReportPage() {
       headers = ['Sublocality', 'Subscriber ID', 'Subscriber Name', 'Bill ID', 'Amount', 'Collection Date', 'Address', 'Connection Type', 'Received By', 'Collected By', 'Transaction ID'];
       rows = filteredData.map((item) => [
         item.sublocality,
+        item.internetId || '-', // Subscriber ID (was missing, so columns shifted left)
         item.subscriberName,
         item.billId || '',
         item.amount.toFixed(2),
@@ -405,6 +407,7 @@ export default function SubscriberReportPage() {
       headers = ['Package', 'Subscriber ID', 'Subscriber Name', 'Bill ID', 'Amount', 'Collection Date', 'Address', 'Connection Type', 'Received By', 'Collected By', 'Transaction ID'];
       rows = filteredData.map((item) => [
         item.packageName,
+        item.internetId || '-', // Subscriber ID (was missing, so columns shifted left)
         item.subscriberName,
         item.billId || '',
         item.amount.toFixed(2),
@@ -422,6 +425,7 @@ export default function SubscriberReportPage() {
     } else {
       headers = ['Subscriber ID', 'Subscriber Name', 'Bill ID', 'Amount', 'Collection Date', 'Address', 'Connection Type', 'Discount', 'Received By', 'Collected By'];
       rows = filteredData.map((item) => [
+        item.internetId || '-', // Subscriber ID (was missing, so columns shifted left)
         item.subscriberName,
         item.billId || '',
         item.amount.toFixed(2),
