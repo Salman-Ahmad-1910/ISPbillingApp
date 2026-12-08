@@ -509,6 +509,7 @@ export default function SubscriberReportPage() {
       ? [
           { header: '#', render: (_: CollectionRecord, i: number) => <span className="font-mono text-xs text-gray-500">{i + 1}</span> },
           { header: 'Transaction Type', render: (r) => <span className="font-semibold capitalize">{r.transactionType}</span> },
+          { header: 'Subscriber ID', render: (r) => r.internetId || '-' },
           { header: 'Subscriber Name', render: (r) => <span className="font-semibold">{r.subscriberName}</span> },
           { header: 'Bill ID', render: (r) => (r.billId > 0 ? r.billId : '-') },
           { header: 'Amount (PKR)', align: 'right', render: (r) => r.amount.toLocaleString() },
@@ -523,6 +524,7 @@ export default function SubscriberReportPage() {
       ? [
           { header: '#', render: (_: CollectionRecord, i: number) => <span className="font-mono text-xs text-gray-500">{i + 1}</span> },
           { header: 'Sublocality', render: (r) => <span className="font-semibold capitalize">{r.sublocality}</span> },
+          { header: 'Subscriber ID', render: (r) => r.internetId || '-' },
           { header: 'Subscriber Name', render: (r) => <span className="font-semibold">{r.subscriberName}</span> },
           { header: 'Bill ID', render: (r) => (r.billId > 0 ? r.billId : '-') },
           { header: 'Amount (PKR)', align: 'right', render: (r) => r.amount.toLocaleString() },
@@ -537,6 +539,7 @@ export default function SubscriberReportPage() {
       ? [
           { header: '#', render: (_: CollectionRecord, i: number) => <span className="font-mono text-xs text-gray-500">{i + 1}</span> },
           { header: 'Package', render: (r) => <span className="font-semibold capitalize">{r.packageName}</span> },
+          { header: 'Subscriber ID', render: (r) => r.internetId || '-' },
           { header: 'Subscriber Name', render: (r) => <span className="font-semibold">{r.subscriberName}</span> },
           { header: 'Bill ID', render: (r) => (r.billId > 0 ? r.billId : '-') },
           { header: 'Amount (PKR)', align: 'right', render: (r) => r.amount.toLocaleString() },
@@ -549,6 +552,7 @@ export default function SubscriberReportPage() {
         ]
       : [
           { header: '#', render: (_: CollectionRecord, i: number) => <span className="font-mono text-xs text-gray-500">{i + 1}</span> },
+          { header: 'Subscriber ID', render: (r) => r.internetId || '-' },
           { header: 'Subscriber Name', render: (r) => <span className="font-semibold">{r.subscriberName}</span> },
           { header: 'Bill ID', render: (r) => (r.billId > 0 ? r.billId : '-') },
           { header: 'Amount (PKR)', align: 'right', render: (r) => r.amount.toLocaleString() },
