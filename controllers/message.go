@@ -63,7 +63,7 @@ func SendMessages(c *gin.Context) {
 
 	sent := 0
 	failed := make([]gin.H, 0)
-	now := time.Now().Format(time.RFC3339)
+	now := utils.PKNow().Format(time.RFC3339) // OLD: time.Now() (UTC)
 
 	for i := range messages {
 		msg := &messages[i]

@@ -8,7 +8,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -810,7 +809,7 @@ func createConnectionLogs(c *gin.Context, conn models.Connection, changes []conn
 		return
 	}
 	userID, role, ip, device, branch := connectionLogContext(c)
-	now := time.Now()
+	now := utils.PKNow() // OLD: time.Now() - log date/time were in UTC
 	for _, ch := range changes {
 		logEntry := models.ConnectionLog{
 			TenantModel:    models.TenantModel{CompanyID: conn.CompanyID},

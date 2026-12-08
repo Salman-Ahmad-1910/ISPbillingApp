@@ -15,7 +15,11 @@ var DB *gorm.DB
 
 func ConnectDatabase() {
 	dsn := fmt.Sprintf(
-		"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable TimeZone=UTC",
+		// OLD: "host=%s user=%s password=%s dbname=%s port=%s sslmode=disable TimeZone=UTC",
+		// Pakistan time (GMT+5) so SQL CURRENT_DATE / NOW() / date_trunc / TO_CHAR
+		// use Pakistan days and months even though the server OS runs on UTC.
+		// Stored timestamps are unchanged (timestamptz is an absolute instant).
+		"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable TimeZone=Asia/Karachi",
 		os.Getenv("DB_HOST"),
 		os.Getenv("DB_USER"),
 		os.Getenv("DB_PASSWORD"),

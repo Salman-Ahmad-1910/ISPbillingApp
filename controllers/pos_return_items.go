@@ -165,7 +165,7 @@ func ReturnPOSSaleItems(c *gin.Context) {
 		subtotal, taxTotal := 0.0, 0.0
 		saleReturn = models.SaleReturn{
 			SaleID:         sale.ID,
-			ReturnDate:     time.Now().Format(time.RFC3339),
+			ReturnDate:     utils.PKNow().Format(time.RFC3339), // OLD: time.Now() (UTC)
 			ReturnedByID:   returnedByID,
 			ReturnedByName: returnedByName,
 		}

@@ -583,7 +583,7 @@ func CreatePOSDuesPayment(c *gin.Context) {
 		// Default the date to today when the screen did not send one.
 		date := strings.TrimSpace(req.Date)
 		if date == "" {
-			date = time.Now().Format("2006-01-02")
+			date = utils.PKToday() // OLD: time.Now().Format("2006-01-02") (UTC date)
 		}
 
 		sale := models.Sale{

@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"strings"
-	"time"
 
 	"awesomeProject/config"
 	"awesomeProject/models"
@@ -326,7 +325,7 @@ func CreateDealerCollection(c *gin.Context) {
 	// Update the dealer's lastPaymentDate, walletBalance, and remainingAmount
 	collectionDate := collection.CollectionDate
 	if collectionDate == "" {
-		collectionDate = time.Now().Format("2006-01-02")
+		collectionDate = utils.PKToday() // OLD: time.Now().Format("2006-01-02") (UTC date)
 	}
 	config.DB.Model(&models.Dealer{}).
 		Where("id = ?", collection.DealerID).

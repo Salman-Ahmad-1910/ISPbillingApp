@@ -4,7 +4,6 @@ import (
 	"awesomeProject/config"
 	"awesomeProject/models"
 	"awesomeProject/utils"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -78,7 +77,7 @@ func CreateCustomBill(c *gin.Context) {
 
 	// Set the date to current time if not provided
 	if customBill.Date == "" {
-		customBill.Date = time.Now().Format("2006-01-02T15:04:05Z07:00")
+		customBill.Date = utils.PKNow().Format("2006-01-02T15:04:05Z07:00") // OLD: time.Now() (UTC)
 	}
 
 	// Get subscriber name and full subscriber data to return in response

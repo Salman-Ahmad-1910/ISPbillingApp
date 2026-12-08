@@ -153,7 +153,7 @@ func CreateFiberJointing(c *gin.Context) {
 
 		serviceDate := strings.TrimSpace(req.ServiceDate)
 		if serviceDate == "" {
-			serviceDate = time.Now().Format("2006-01-02")
+			serviceDate = utils.PKToday() // OLD: time.Now().Format("2006-01-02") (UTC date)
 		}
 
 		creatorID, _ := toUUIDPtr(userID)
@@ -230,7 +230,7 @@ func CreateFiberJointing(c *gin.Context) {
 		// what is still outstanding.
 		chargeLedger := models.LedgerEntry{
 			TenantModel:  models.TenantModel{CompanyID: companyID},
-			Date:         time.Now().Format(time.RFC3339),
+			Date:         utils.PKNow().Format(time.RFC3339), // OLD: time.Now() (UTC)
 			Description:  "Fiber jointing service charge - " + itemName + " for " + name,
 			Debit:        total,
 			Balance:      fiberJointingRemaining(total, received),
@@ -242,7 +242,7 @@ func CreateFiberJointing(c *gin.Context) {
 		}
 
 		if received > 0 {
-			if err := recordFiberJointingReceipt(tx, companyID, fiber.ID, received, req.PaymentMethod, req.TransactionID, time.Now().Format(time.RFC3339), "Received when the service charge was created", c.GetString("name"), creatorID, &fiber); err != nil {
+			if err := recordFiberJointingReceipt(tx, companyID, fiber.ID, received, req.PaymentMethod, req.TransactionID, utils.PKNow().Format(time.RFC3339) /* OLD: time.Now() (UTC) */, "Received when the service charge was created", c.GetString("name"), creatorID, &fiber); err != nil {
 				return err
 			}
 		}
@@ -495,7 +495,7 @@ func CollectFiberJointing(c *gin.Context) {
 		collectorID, _ := toUUIDPtr(userID)
 		date := strings.TrimSpace(req.PaymentDate)
 		if date == "" {
-			date = time.Now().Format(time.RFC3339)
+			date = utils.PKNow().Format(time.RFC3339) // OLD: time.Now() (UTC)
 		}
 		if err := recordFiberJointingReceipt(tx, companyID, fiber.ID, amount, req.PaymentMethod, req.TransactionID, date, strings.TrimSpace(req.Note), c.GetString("name"), collectorID, &fiber); err != nil {
 			return err

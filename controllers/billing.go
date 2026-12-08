@@ -11,6 +11,7 @@ import (
 	"awesomeProject/utils"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -54,7 +55,7 @@ func ProcessPayment(c *gin.Context) {
 		SubscriberID:   &invoice.SubscriberID,
 		SubscriberName: invoice.SubscriberName,
 		Amount:         req.Amount,
-		PaymentDate:    time.Now().Format(time.RFC3339),
+		PaymentDate:    utils.PKNow().Format(time.RFC3339), // OLD: time.Now() (UTC)
 		Method:         req.Method,
 		CollectorID:    req.CollectorID,
 	}
@@ -76,7 +77,7 @@ func ProcessPayment(c *gin.Context) {
 	// 3. Create Ledger Entry (Credit)
 	ledger := models.LedgerEntry{
 		TenantModel:  models.TenantModel{CompanyID: companyID},
-		Date:         time.Now().Format(time.RFC3339),
+		Date:         utils.PKNow().Format(time.RFC3339), // OLD: time.Now() (UTC)
 		Description:  "Payment for Invoice: " + invoice.BillingPeriod,
 		Credit:       req.Amount,
 		AccountType:  "customer",
@@ -184,13 +185,23 @@ func validatePaymentTransactionID(companyID uuid.UUID, method, transactionID str
 // CreatePayment handles creating a new payment
 func CreatePayment(c *gin.Context) {
 	var payment models.Payment
-	if err := c.ShouldBindJSON(&payment); err != nil {
+	// OLD: read the body once; it is now read twice (payment + collectedAt).
+	// if err := c.ShouldBindJSON(&payment); err != nil {
+	if err := c.ShouldBindBodyWith(&payment, binding.JSON); err != nil {
 		utils.ErrorResponse(c, 400, "Invalid input", err.Error())
 		return
 	}
+	var dateExtras paymentDateExtras
+	_ = c.ShouldBindBodyWith(&dateExtras, binding.JSON) // optional field
 
 	companyID, _ := c.Get("companyID")
 	payment.CompanyID = companyID.(uuid.UUID)
+
+	// Payment date comes from the server's Pakistan (GMT+5) clock so a device
+	// with a wrong clock can't save it on the wrong day. Admin/owner may still
+	// choose an older date. See resolvePaymentDate in server_time.go.
+	// OLD: the paymentDate sent by the device was saved as-is.
+	payment.PaymentDate = resolvePaymentDate(c, payment.CompanyID, payment.PaymentDate, dateExtras)
 
 	payment.Method = strings.TrimSpace(payment.Method)
 	payment.TransactionID = strings.TrimSpace(payment.TransactionID)

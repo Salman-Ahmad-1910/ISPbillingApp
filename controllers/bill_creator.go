@@ -12,6 +12,7 @@ import (
 
 	"awesomeProject/config"
 	"awesomeProject/models"
+	"awesomeProject/utils"
 )
 
 type BillGroup struct {
@@ -122,7 +123,7 @@ func createBillForConnection(tx *gorm.DB, companyID uuid.UUID, conn models.Conne
 		RemainingAmount: amount,
 		Sublocality:     sublocalityName,
 		Status:          "Created",
-		BillDate:        time.Now().Format("2006-01-02"),
+		BillDate:        utils.PKToday(), // OLD: time.Now().Format("2006-01-02") (UTC date)
 		CreatedBy:       companyName,
 	}
 	billRecord.CompanyID = companyID
@@ -176,7 +177,7 @@ func CreateBills(c *gin.Context) {
 
 	companyName := getCompanyName(c)
 
-	now := time.Now()
+	now := utils.PKNow() // OLD: time.Now() (UTC)
 	month := req.Month
 	year := req.Year
 	if month == "" {
@@ -332,10 +333,10 @@ func DeleteBills(c *gin.Context) {
 	month := req.Month
 	year := req.Year
 	if month == "" {
-		month = time.Now().Month().String()
+		month = utils.PKNow().Month().String() // OLD: time.Now() (UTC)
 	}
 	if year == "" {
-		year = time.Now().Format("2006")
+		year = utils.PKNow().Format("2006") // OLD: time.Now() (UTC)
 	}
 
 	tx := config.DB.Begin()

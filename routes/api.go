@@ -39,6 +39,10 @@ func SetupRoutes(r *gin.Engine) {
 	// trail (audit_logs) so the single System Log page captures all activity.
 	api.Use(middleware.AuditMiddleware())
 
+	// Server clock in Pakistan time (GMT+5). Public: clients use it to
+	// correct a device whose clock is wrong.
+	api.GET("/time", controllers.GetServerTime)
+
 	// Accounts routes (temporarily public for testing)
 	accounts := api.Group("/accounts")
 	// Mounts the JWT claims when present so the Account Head permission guards

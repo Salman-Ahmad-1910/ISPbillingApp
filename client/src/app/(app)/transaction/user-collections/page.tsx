@@ -51,6 +51,7 @@ import { useCrudPermissions, usePagePermissions } from '@/hooks/usePermissions';
 import { SUBSCRIBER_COLLECTION_PERMISSION } from '@/lib/permission-pages';
 import { smartMatchScore } from '@/lib/search';
 import { connectionPackageLabel } from '@/lib/connection-package';
+import { pkToday } from '@/lib/server-clock';
 import { Loader2, MoreHorizontal, Wallet, DollarSign, UserCheck, Trash2, Pencil, Copy, FileText, Users, CalendarClock, Clock, ShoppingCart } from 'lucide-react';
 
 import type { Connection, Payment, Area, RecoveryOfficer, TransactionType, PromiseEntry } from '@/lib/types';
@@ -109,11 +110,15 @@ const STATUS_OPTIONS = [
 // Today's date on this device (its own clock and time zone), as YYYY-MM-DD.
 // OLD: new Date().toISOString().split('T')[0] - that is the UTC date, which in
 // Pakistan (UTC+5) is still "yesterday" between 12:00 am and 5:00 am.
+// Now: today's date in Pakistan (GMT+5) from the server-corrected clock, so a
+// device with a wrong date/time still defaults to the right day.
 function todayOnDevice(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${mm}-${dd}`;
+  return pkToday();
+  // OLD (device's own clock):
+  // const d = new Date();
+  // const mm = String(d.getMonth() + 1).padStart(2, '0');
+  // const dd = String(d.getDate()).padStart(2, '0');
+  // return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
 // Only admins (company admin / owner) may change the Pay Date; everyone else

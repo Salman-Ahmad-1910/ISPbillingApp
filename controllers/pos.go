@@ -292,7 +292,7 @@ func CreateInstallmentSale(c *gin.Context) {
 
 	paymentDate := req.Date
 	if paymentDate == "" {
-		paymentDate = time.Now().Format(time.RFC3339)
+		paymentDate = utils.PKNow().Format(time.RFC3339) // OLD: time.Now() (UTC)
 	}
 
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
@@ -439,7 +439,7 @@ func PayInstallment(c *gin.Context) {
 		// Create a Payment record so installment payments appear in dashboard collections
 		paymentDate := req.Date
 		if paymentDate == "" {
-			paymentDate = time.Now().Format("2006-01-02")
+			paymentDate = utils.PKToday() // OLD: time.Now().Format("2006-01-02") (UTC date)
 		}
 		payment := models.Payment{
 			TenantModel:    models.TenantModel{CompanyID: companyID},

@@ -5,6 +5,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar';
 import { UserNav } from '@/components/layout/user-nav';
 import { CircleDollarSign } from 'lucide-react';
 import { CompanySelector } from '@/components/CompanySelector';
+import { DigitalClock } from '@/components/layout/digital-clock';
 
 export function Header() {
   return (
@@ -24,7 +25,14 @@ export function Header() {
         </Suspense>
       </div>
 
+      {/* OLD:
       <div className="ml-auto">
+        <UserNav />
+      </div>
+      */}
+      {/* Live Pakistan-time clock (server-corrected) between the company name and the profile menu. */}
+      <div className="ml-auto flex items-center gap-3">
+        <DigitalClock className="hidden sm:flex" />
         <UserNav />
       </div>
     </header>

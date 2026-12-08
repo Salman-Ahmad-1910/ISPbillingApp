@@ -110,7 +110,7 @@ func GetDashboardData(c *gin.Context) {
 	config.DB.Raw(`SELECT COALESCE(SUM(CAST(amount AS numeric)), 0) FROM payments WHERE company_id = ? AND deleted_at IS NULL`, companyUUID).Scan(&receivedAllTime)
 
 	// Month/year params for the selected period (default = current month)
-	now := time.Now()
+	now := utils.PKNow() // OLD: time.Now() (UTC)
 	monthParam := c.DefaultQuery("month", fmt.Sprintf("%d", int(now.Month())))
 	yearParam := c.DefaultQuery("year", fmt.Sprintf("%d", now.Year()))
 	selectedMonth := monthParam
@@ -274,7 +274,7 @@ func GetCollectionChart(c *gin.Context) {
 			monthStart, _ = time.Parse("2006-01", monthParam)
 			monthEnd = monthStart.AddDate(0, 1, 0)
 		} else {
-			now := time.Now()
+			now := utils.PKNow() // OLD: time.Now() (UTC)
 			monthStart = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 			monthEnd = monthStart.AddDate(0, 1, 0)
 		}
@@ -467,7 +467,7 @@ func GetSubscriberGrowthChart(c *gin.Context) {
 			monthStart, _ = time.Parse("2006-01", monthParam)
 			monthEnd = monthStart.AddDate(0, 1, 0)
 		} else {
-			now := time.Now()
+			now := utils.PKNow() // OLD: time.Now() (UTC)
 			monthStart = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 			monthEnd = monthStart.AddDate(0, 1, 0)
 		}

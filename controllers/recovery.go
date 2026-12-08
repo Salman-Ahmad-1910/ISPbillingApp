@@ -5,7 +5,6 @@ import (
 	"awesomeProject/models"
 	"awesomeProject/utils"
 	"fmt"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -89,7 +88,7 @@ func CreateRecoveryTransaction(c *gin.Context) {
 
 	// Set date to current time if empty
 	if recoveryTransaction.Date == "" {
-		recoveryTransaction.Date = time.Now().Format("2006-01-02T15:04:05Z07:00")
+		recoveryTransaction.Date = utils.PKNow().Format("2006-01-02T15:04:05Z07:00") // OLD: time.Now() (UTC)
 	}
 
 	// Validate required fields
