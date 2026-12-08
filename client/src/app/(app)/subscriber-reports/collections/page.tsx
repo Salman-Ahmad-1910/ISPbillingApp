@@ -11,6 +11,7 @@ import { CalendarIcon, Download, Printer, Wallet, Loader2, Trash2, ChevronLeft, 
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { format } from 'date-fns';
+import * as XLSX from 'xlsx';
 import { cn } from '@/lib/utils';
 import { useCompany } from '@/context/company-context';
 import { useGenericQuery } from '@/hooks/api/use-generic-query';
@@ -429,25 +430,48 @@ export default function SubscriberReportPage() {
         item.subscriberName,
         item.billId || '',
         item.amount.toFixed(2),
-        item.collectionDate,
-        item.address,
+        // OLD: item.collectionDate (raw ISO value) - now the same format as the table
+        item.collectionDate ? format(new Date(item.collectionDate), 'dd MMM yyyy') : '',
+        item.address || '',
         item.connectionType,
         formatConnectionDiscount(item),
-        item.method,
-        item.collectedBy,
+        item.method || '',
+        item.collectedBy || '',
       ]);
     }
 
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `subscriber-report-${format(new Date(), 'yyyy-MM-dd')}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    // A real Excel file (.xlsx): every value stays in its own cell.
+    // OLD: a plain .csv joined with commas and no quoting, so spreadsheet apps
+    // split "Transaction Type", "08 Dec 2026" and "House 433, Street 19" into
+    // several columns and the data shifted under the wrong headers.
+    // const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    // const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    // const url = URL.createObjectURL(blob);
+    // const link = document.createElement('a');
+    // link.href = url;
+    // link.setAttribute('download', `subscriber-report-${format(new Date(), 'yyyy-MM-dd')}.csv`);
+    // document.body.appendChild(link);
+    // link.click();
+    // document.body.removeChild(link);
+    // URL.revokeObjectURL(url);
+    const amountCols = headers
+      .map((h, i) => (/^(amount|total amount)/i.test(h) ? i : -1))
+      .filter((i) => i >= 0);
+    const sheetRows = rows.map((r) =>
+      r.map((cell, i) => {
+        // Amounts as numbers so Excel can add them up.
+        if (amountCols.includes(i) && cell !== '' && !Number.isNaN(Number(cell))) return Number(cell);
+        return cell ?? '';
+      }),
+    );
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...sheetRows]);
+    ws['!cols'] = headers.map((h, i) => {
+      const longest = sheetRows.reduce((m, r) => Math.max(m, String(r[i] ?? '').length), h.length);
+      return { wch: Math.min(Math.max(longest + 2, 10), 40) };
+    });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Subscriber Report');
+    XLSX.writeFile(wb, `subscriber-report-${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
   };
 
   const handlePrint = () => {
