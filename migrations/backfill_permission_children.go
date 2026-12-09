@@ -66,6 +66,7 @@ var childPermissions = []pageChildPermission{
 	{"15370", "15370:create"}, {"15370", "15370:update"}, {"15370", "15370:delete"},
 	{"15337", "15337:create"}, {"15337", "15337:update"}, {"15337", "15337:delete"},
 	{"15338", "15338:products"}, {"15338", "15338:order-detail"},
+	{"15392", "15392:create"}, {"15392", "15392:update"}, {"15392", "15392:delete"}, // Fiber Pieces
 
 	// Inventory
 	{"15309", "15309:create"}, {"15309", "15309:update"}, {"15309", "15309:delete"},

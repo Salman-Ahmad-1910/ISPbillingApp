@@ -259,6 +259,18 @@ func SetupRoutes(r *gin.Engine) {
 			fiberJointing.POST("/:id/payment", middleware.RequirePageCrudAction(config.DB, middleware.FiberJointingPermission, "update"), controllers.CollectFiberJointing)
 		}
 
+		// Sales > Fiber Pieces: fiber kept by length with a price per meter.
+		// Add / Edit / Delete use the page's Create / Update / Delete children;
+		// Sell takes meters off a piece, so it needs Update.
+		fiberPieces := protected.Group("/fiber-pieces")
+		{
+			fiberPieces.GET("", controllers.GetFiberPieces)
+			fiberPieces.POST("", middleware.RequirePageCrud(config.DB, middleware.FiberPiecesPermission), controllers.CreateFiberPiece)
+			fiberPieces.PUT("/:id", middleware.RequirePageCrud(config.DB, middleware.FiberPiecesPermission), controllers.UpdateFiberPiece)
+			fiberPieces.DELETE("/:id", middleware.RequirePageCrud(config.DB, middleware.FiberPiecesPermission), controllers.DeleteFiberPiece)
+			fiberPieces.POST("/:id/sell", middleware.RequirePageCrudAction(config.DB, middleware.FiberPiecesPermission, "update"), controllers.SellFiberPiece)
+		}
+
 		crm := api.Group("/crm")
 		// Mounts the JWT claims when present so the vendor invoice permission
 		// guards can resolve the user on this otherwise unguarded group.

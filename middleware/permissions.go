@@ -111,6 +111,7 @@ const (
 	PurchasePermission            = "15313"
 	SalesPermission               = "15315"
 	FiberJointingPermission       = "15391"
+	FiberPiecesPermission         = "15392" // Sales > Fiber Pieces
 	StaffPermission               = "15316"
 	StaffSalaryPermission         = "15318"
 	StaffAttendancePermission     = "15322"
