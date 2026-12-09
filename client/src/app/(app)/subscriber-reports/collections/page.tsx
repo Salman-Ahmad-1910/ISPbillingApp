@@ -332,6 +332,31 @@ export default function SubscriberReportPage() {
     setCurrentPage(1);
   }, [filterFromDate, filterToDate, reportType, connectionType, sublocality, selectedUser, pageSize, showAll]);
 
+  // Clicking an entry in the summary (e.g. Easypaisa, Bank, Installment,
+  // Fiber Jointing) shows only that entry's subscribers below.
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  useEffect(() => {
+    setSelectedGroup(null);
+  }, [filterFromDate, filterToDate, reportType, connectionType, sublocality, selectedUser, showReport]);
+
+  // Records used by Print and Excel: only the clicked summary entry when one
+  // is selected (e.g. just Easypaisa), otherwise the whole report.
+  const selectedRecords = useMemo(() => {
+    if (!selectedGroup || !isGroupedReport) return null;
+    const grouped = reportType === 'transaction-wise'
+      ? transactionWiseGrouped
+      : reportType === 'sublocality-wise'
+        ? sublocalityWiseGrouped
+        : packageWiseGrouped;
+    return grouped.find((g) => g.key === selectedGroup)?.records ?? null;
+  }, [selectedGroup, isGroupedReport, reportType, transactionWiseGrouped, sublocalityWiseGrouped, packageWiseGrouped]);
+  const exportRecords = selectedRecords ?? filteredData;
+  // e.g. " - Easypaisa" for titles, "-easypaisa" for file names.
+  const selectedLabel = selectedRecords && selectedGroup ? selectedGroup : '';
+  const selectedFileSuffix = selectedLabel
+    ? `-${selectedLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`
+    : '';
+
   const totalPages = showAll ? 1 : Math.max(1, Math.ceil(filteredData.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
 
@@ -368,7 +393,8 @@ export default function SubscriberReportPage() {
 
     if (reportType === 'transaction-wise') {
       headers = ['Transaction Type', 'Subscriber ID', 'Subscriber Name', 'Bill ID', 'Amount', 'Collection Date', 'Address', 'Connection Type', 'Received By', 'Collected By', 'Transaction ID'];
-      rows = filteredData.map((item) => [
+      // OLD: filteredData.map(...) - now only the clicked entry when one is selected
+      rows = exportRecords.map((item) => [
         item.transactionType,
         item.internetId || '-', // Subscriber ID (was missing, so columns shifted left)
         item.subscriberName,
@@ -383,7 +409,8 @@ export default function SubscriberReportPage() {
       ]);
     } else if (reportType === 'sublocality-wise') {
       headers = ['Sublocality', 'Subscriber ID', 'Subscriber Name', 'Bill ID', 'Amount', 'Collection Date', 'Address', 'Connection Type', 'Received By', 'Collected By', 'Transaction ID'];
-      rows = filteredData.map((item) => [
+      // OLD: filteredData.map(...) - now only the clicked entry when one is selected
+      rows = exportRecords.map((item) => [
         item.sublocality,
         item.internetId || '-', // Subscriber ID (was missing, so columns shifted left)
         item.subscriberName,
@@ -406,7 +433,8 @@ export default function SubscriberReportPage() {
       rows = excel.rows;
     } else if (reportType === 'package-wise') {
       headers = ['Package', 'Subscriber ID', 'Subscriber Name', 'Bill ID', 'Amount', 'Collection Date', 'Address', 'Connection Type', 'Received By', 'Collected By', 'Transaction ID'];
-      rows = filteredData.map((item) => [
+      // OLD: filteredData.map(...) - now only the clicked entry when one is selected
+      rows = exportRecords.map((item) => [
         item.packageName,
         item.internetId || '-', // Subscriber ID (was missing, so columns shifted left)
         item.subscriberName,
@@ -471,7 +499,7 @@ export default function SubscriberReportPage() {
     });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Subscriber Report');
-    XLSX.writeFile(wb, `subscriber-report-${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+    XLSX.writeFile(wb, `subscriber-report${selectedFileSuffix}-${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
   };
 
   const handlePrint = () => {
@@ -592,10 +620,11 @@ export default function SubscriberReportPage() {
     return (
       <div className="p-6">
         <SubscriberReportInvoice<CollectionRecord>
-          title="SUBSCRIBER REPORT"
+          // OLD: title="SUBSCRIBER REPORT" and data={filteredData}
+          title={selectedLabel ? `SUBSCRIBER REPORT - ${selectedLabel.toUpperCase()}` : 'SUBSCRIBER REPORT'}
           subtitle={`From: ${format(filterFromDate, 'dd MMM yyyy')} — To: ${format(filterToDate, 'dd MMM yyyy')}`}
           accent={accent}
-          data={filteredData}
+          data={exportRecords}
           columns={columns}
           emptyMessage="No collection records found for the selected criteria."
           onBack={() => setShowInvoice(false)}
@@ -790,11 +819,11 @@ export default function SubscriberReportPage() {
               <div className="flex gap-2 no-print">
                 <Button variant="outline" size="sm" onClick={handlePrint} disabled={!showReport}>
                   <Printer className="mr-2 h-4 w-4" />
-                  Print
+                  {selectedLabel ? `Print ${selectedLabel}` : 'Print'}
                 </Button>
                 <Button variant="outline" size="sm" onClick={exportExcel} disabled={!showReport}>
                   <Download className="mr-2 h-4 w-4" />
-                  Excel
+                  {selectedLabel ? `Excel ${selectedLabel}` : 'Excel'}
                 </Button>
               </div>
               )}
@@ -834,7 +863,18 @@ export default function SubscriberReportPage() {
                         </div>
                         <div className="divide-y">
                           {grouped.map((group) => (
-                            <div key={group.key} className="flex items-center justify-between px-4 py-3 hover:bg-muted/20 transition-colors">
+                            // OLD: a plain <div>; now a button that shows only this entry's subscribers.
+                            <button
+                              type="button"
+                              key={group.key}
+                              onClick={() => setSelectedGroup((cur) => (cur === group.key ? null : group.key))}
+                              aria-pressed={selectedGroup === group.key}
+                              title={selectedGroup === group.key ? 'Show all' : `Show only ${group.key}`}
+                              className={cn(
+                                'flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-muted/40',
+                                selectedGroup === group.key && 'bg-blue-50 ring-2 ring-inset ring-blue-500 dark:bg-blue-950/40',
+                              )}
+                            >
                               <div className="flex items-center gap-3">
                                 <div className="rounded-lg bg-gradient-to-br from-blue-500 to-cyan-600 p-2 text-white shadow-sm">
                                   <Wallet className="h-4 w-4" />
@@ -846,13 +886,28 @@ export default function SubscriberReportPage() {
                               </div>
                               <div className="text-right">
                                 <p className="text-lg font-bold">PKR {group.totalAmount.toLocaleString()}</p>
+                                <p className="text-[11px] text-blue-600 dark:text-blue-400">
+                                  {selectedGroup === group.key ? 'Showing · click to show all' : 'Click to view'}
+                                </p>
                               </div>
-                            </div>
+                            </button>
                           ))}
                         </div>
                       </div>
 
-                      {grouped.map((group) => (
+                      {selectedGroup && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm dark:border-blue-900 dark:bg-blue-950/40">
+                          <span>
+                            Showing only <span className="font-semibold capitalize">{selectedGroup}</span>
+                          </span>
+                          <Button variant="outline" size="sm" onClick={() => setSelectedGroup(null)}>
+                            Show all
+                          </Button>
+                        </div>
+                      )}
+
+                      {/* OLD: grouped.map(...) showed every entry's table */}
+                      {grouped.filter((group) => !selectedGroup || group.key === selectedGroup).map((group) => (
                         <div key={group.key} className="rounded-xl border bg-card overflow-hidden">
                           <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/30">
                             <div className="flex items-center gap-2">

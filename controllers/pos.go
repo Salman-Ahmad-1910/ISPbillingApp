@@ -333,6 +333,9 @@ func CreateInstallmentSale(c *gin.Context) {
 			Amount:         amountPerInstallment,
 			PaymentDate:    paymentDate,
 			Method:         req.PaymentMethod,
+			// Shown as its own "installment" entry in the Subscriber Report
+			// (transaction wise). OLD: no type, so it was grouped under the method.
+			TransactionType: "installment",
 		}
 		if err := tx.Create(&payment).Error; err != nil {
 			return err
@@ -448,6 +451,9 @@ func PayInstallment(c *gin.Context) {
 			Amount:         req.Amount,
 			PaymentDate:    paymentDate,
 			Method:         req.Method,
+			// Shown as its own "installment" entry in the Subscriber Report
+			// (transaction wise). OLD: no type, so it was grouped under the method.
+			TransactionType: "installment",
 		}
 		return tx.Create(&payment).Error
 	})
@@ -993,6 +999,13 @@ func revertSaleStock(tx *gorm.DB, companyID uuid.UUID, sale models.Sale) error {
 	for _, it := range sale.Items {
 		qty := it.Quantity
 		if qty <= 0 {
+			continue
+		}
+		// A Fiber Pieces sale line (ProductID = the piece): the returned meters
+		// go back on the piece instead of product stock.
+		if restored, err := restoreFiberPieceLength(tx, companyID, it.ProductID, qty); err != nil {
+			return err
+		} else if restored {
 			continue
 		}
 		soldSNs := parsePOSsoldSNs(it.SerialNumber, qty)

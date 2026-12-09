@@ -59,6 +59,17 @@ import { SubscriberPrintDialog } from './_components/subscriber-print-dialog';
 
 // Money owed on goods already handed over at the POS, tracked separately from the
 // monthly billing balance.
+// The subscriber's POS installment plan (GET /pos/installment/:subscriberId).
+interface SubscriberInstallmentInfo {
+  id: string;
+  planName?: string;
+  totalInstallments: number;
+  paidInstallments: number;
+  installmentAmount: number;
+  totalAmount: number;
+  status: string; // active | completed | defaulted
+}
+
 interface POSPromiseEntry {
   id: string;
   saleNumber?: string;
@@ -260,6 +271,40 @@ export default function SubscriberCollectionsPage() {
   const totalPOSPending = useMemo(() => {
     return subscriberPOSPromises.reduce((sum, p) => sum + (Number(p.remainingAmount) || 0), 0);
   }, [subscriberPOSPromises]);
+
+  // POS installment plan of the selected subscriber. The server answers 404
+  // when there is none, which simply means "no installments".
+  const { data: installmentInfo } = useQuery({
+    queryKey: ['pos/installment', selectedSubscriberId, companyId],
+    enabled: !!selectedSubscriberId && !!companyId,
+    retry: false,
+    queryFn: async () => {
+      try {
+        const res = await api.get(`/pos/installment/${selectedSubscriberId}?companyId=${companyId}`);
+        return (res.data?.data?.installment ?? null) as SubscriberInstallmentInfo | null;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  // Open billing promises ("Make Promise") of this subscriber.
+  const promiseTotal = useMemo(
+    () => subscriberPromises.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+    [subscriberPromises],
+  );
+  const nextPromiseDate = useMemo(() => {
+    const dates = subscriberPromises.map((p) => p.promiseDate).filter(Boolean).sort();
+    return dates[0] || '';
+  }, [subscriberPromises]);
+
+  const installmentRemaining = installmentInfo
+    ? Math.max(
+        0,
+        (Number(installmentInfo.totalInstallments) - Number(installmentInfo.paidInstallments)) *
+          (Number(installmentInfo.installmentAmount) || 0),
+      )
+    : 0;
 
   const posRemaining = (p: POSPromiseEntry) =>
     Math.max(0, (Number(p.pendingAmount) || 0) - (Number(p.collectedAmount) || 0));
@@ -820,6 +865,34 @@ export default function SubscriberCollectionsPage() {
                     )}
                   </p>
                 </div>
+                {/* Shown only when this subscriber has an open promise
+                    ("Make Promise" or POS promise-to-pay). */}
+                {(subscriberPromises.length > 0 || totalPOSPending > 0) && (
+                  <div>
+                    <Label className="text-xs text-muted-foreground">Promise Amount</Label>
+                    <p className="font-semibold text-orange-600">
+                      PKR {(promiseTotal + Math.max(0, totalPOSPending)).toLocaleString()}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {subscriberPromises.length > 0
+                        ? `${subscriberPromises.length} open${nextPromiseDate ? ` · due ${nextPromiseDate.slice(0, 10)}` : ''}`
+                        : ''}
+                      {subscriberPromises.length > 0 && totalPOSPending > 0 ? ' · ' : ''}
+                      {totalPOSPending > 0 ? `POS: PKR ${totalPOSPending.toLocaleString()}` : ''}
+                    </p>
+                  </div>
+                )}
+                {/* Shown only when this subscriber has installments left to pay. */}
+                {installmentInfo && installmentInfo.status !== 'completed' && installmentRemaining > 0 && (
+                  <div>
+                    <Label className="text-xs text-muted-foreground">Installments</Label>
+                    <p className="font-semibold text-violet-600">PKR {installmentRemaining.toLocaleString()} left</p>
+                    <p className="text-xs text-muted-foreground">
+                      {installmentInfo.paidInstallments} of {installmentInfo.totalInstallments} paid · PKR{' '}
+                      {(Number(installmentInfo.installmentAmount) || 0).toLocaleString()} each
+                    </p>
+                  </div>
+                )}
                 <div>
                   <Label className="text-xs text-muted-foreground">Advance Amount</Label>
                   <p className="font-semibold">
