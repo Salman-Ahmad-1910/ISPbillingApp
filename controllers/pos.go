@@ -525,7 +525,9 @@ func applyPOSSalesFilters(db *gorm.DB, c *gin.Context, companyID uuid.UUID) *gor
 	case "fiber_jointing", "fiberjointing":
 		db = db.Where("sales.sale_type = ?", models.SaleTypeFiberJointing)
 	case "pos", "product":
-		db = db.Where("sales.sale_type IS NULL OR sales.sale_type = ?", models.SaleTypePOS)
+		// Fiber Pieces sales are counter sales too, so they list with POS.
+		// OLD: db = db.Where("sales.sale_type IS NULL OR sales.sale_type = ?", models.SaleTypePOS)
+		db = db.Where("sales.sale_type IS NULL OR sales.sale_type IN ?", []string{models.SaleTypePOS, models.SaleTypeFiberPiece})
 	}
 
 	// Payment status of the sale's own money, for service-charge rows: paid,
@@ -1003,7 +1005,7 @@ func revertSaleStock(tx *gorm.DB, companyID uuid.UUID, sale models.Sale) error {
 		}
 		// A Fiber Pieces sale line (ProductID = the piece): the returned meters
 		// go back on the piece instead of product stock.
-		if restored, err := restoreFiberPieceLength(tx, companyID, it.ProductID, qty); err != nil {
+		if restored, err := restoreFiberPieceLength(tx, companyID, it.ProductID, it.ID, qty); err != nil {
 			return err
 		} else if restored {
 			continue

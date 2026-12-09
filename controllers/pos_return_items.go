@@ -116,6 +116,9 @@ func ReturnPOSSaleItems(c *gin.Context) {
 			return &errReturnInput{"A replaced sale cannot be returned."}
 		case sale.IsInstallment:
 			return &errReturnInput{"Installment sales must be managed through their installment plan."}
+		case sale.SaleType == models.SaleTypeFiberPiece:
+			// Fiber is returned by length from the Sales page Return button.
+			return &errReturnInput{"Return fiber by length using the Return button."}
 		case sale.PromisePayment || sale.SaleType == models.SaleTypeFiberJointing:
 			return &errReturnInput{"This entry has no products to return."}
 		}

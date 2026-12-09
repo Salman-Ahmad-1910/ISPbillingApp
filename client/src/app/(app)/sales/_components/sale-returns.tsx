@@ -84,6 +84,8 @@ export function canReturnItems(sale: ReturnableSale): boolean {
     && !sale.promiseInfo
     && !sale.promisePayment
     && sale.saleType !== 'fiber_jointing'
+    // Fiber Pieces sales are returned by length (FiberReturnDialog).
+    && sale.saleType !== 'fiber_piece'
     && !sale.isInstallment
     && !['hold', 'returned', 'replaced'].includes(String(sale.status || ''));
 }

@@ -269,6 +269,9 @@ func SetupRoutes(r *gin.Engine) {
 			fiberPieces.PUT("/:id", middleware.RequirePageCrud(config.DB, middleware.FiberPiecesPermission), controllers.UpdateFiberPiece)
 			fiberPieces.DELETE("/:id", middleware.RequirePageCrud(config.DB, middleware.FiberPiecesPermission), controllers.DeleteFiberPiece)
 			fiberPieces.POST("/:id/sell", middleware.RequirePageCrudAction(config.DB, middleware.FiberPiecesPermission, "update"), controllers.SellFiberPiece)
+			// Return a fiber sale by length (from the Sales page Return button).
+			fiberPieces.GET("/sales/:saleId", controllers.GetFiberPieceSale)
+			fiberPieces.POST("/sales/:saleId/return", controllers.ReturnFiberPieceSale)
 		}
 
 		crm := api.Group("/crm")

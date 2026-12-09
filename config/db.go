@@ -142,7 +142,8 @@ func RunMigrations() {
 		&models.POSPromise{},
 		&models.POSPromiseCollection{},
 		&models.FiberJointing{},
-		&models.FiberPiece{}, // Sales > Fiber Pieces
+		&models.FiberPiece{},     // Sales > Fiber Pieces
+		&models.FiberPieceSale{}, // meters sold / returned per fiber sale
 		&models.FiberJointingPayment{},
 		&models.Message{},
 		&models.MessageTemplate{},

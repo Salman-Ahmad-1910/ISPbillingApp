@@ -34,6 +34,7 @@ import { DeleteAlertDialog } from '@/components/shared/delete-alert-dialog';
 import { ActionFeedbackDialog } from '@/components/shared/action-feedback-dialog';
 import { ReplaceSaleDialog } from './replace-sale-dialog';
 import { ReturnItemsDialog, SaleItemsTable, SaleReturnInvoice, canReturnItems } from './sale-returns';
+import { FiberReturnDialog } from './fiber-return-dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface Sale {
@@ -161,6 +162,8 @@ export function ClientPage({
   const [returnTarget, setReturnTarget] = useState<Sale | null>(null);
   // Entry whose items are being returned (item-by-item return popup).
   const [returnItemsTarget, setReturnItemsTarget] = useState<Sale | null>(null);
+  // Fiber Pieces sale being returned by length.
+  const [fiberReturnTarget, setFiberReturnTarget] = useState<Sale | null>(null);
   // Side panel tab: the sold invoice or what was returned.
   const [viewTab, setViewTab] = useState<'sold' | 'returns'>('sold');
   const [isReturning, setIsReturning] = useState(false);
@@ -330,7 +333,10 @@ export function ClientPage({
   // Entries with products use the item return popup; promise sales, fiber
   // jointing and dues rows keep the old full-return confirmation unchanged.
   const openReturnDialog = (sale: Sale) => {
-    if (canReturnItems(sale)) {
+    if (sale.saleType === 'fiber_piece') {
+      // Fiber is returned by length (e.g. 20 m of 50 m).
+      setFiberReturnTarget(sale);
+    } else if (canReturnItems(sale)) {
       setReturnItemsTarget(sale);
     } else {
       setReturnTarget(sale);
@@ -348,6 +354,19 @@ export function ClientPage({
       message: info.allReturned
         ? `All items of this sale are now returned (PKR ${fmtPKR(info.amount)} in this return) and restored to stock.`
         : `The selected items (PKR ${fmtPKR(info.amount)}) were returned and restored to stock. The rest stays in the sale.`,
+    });
+  };
+
+  const handleFiberReturned = async (info: { meters: number; amount: number; allReturned: boolean }) => {
+    setFiberReturnTarget(null);
+    invalidateInventoryQueries();
+    await queryClient.invalidateQueries({ queryKey: ['fiber-pieces'] });
+    setFeedback({
+      type: 'success',
+      title: info.allReturned ? 'Sale Returned' : 'Fiber Returned',
+      message: info.allReturned
+        ? `All the fiber of this sale is now returned (${info.meters.toLocaleString(undefined, { maximumFractionDigits: 2 })} m, PKR ${fmtPKR(info.amount)} in this return) and put back on the fiber piece.`
+        : `${info.meters.toLocaleString(undefined, { maximumFractionDigits: 2 })} m (PKR ${fmtPKR(info.amount)}) returned and put back on the fiber piece. The rest stays in the sale.`,
     });
   };
 
@@ -976,6 +995,15 @@ export function ClientPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Fiber Pieces sale: return by length */}
+      <FiberReturnDialog
+        sale={fiberReturnTarget}
+        companyId={companyId}
+        onClose={() => setFiberReturnTarget(null)}
+        onReturned={handleFiberReturned}
+        onError={(message) => setFeedback({ type: 'error', title: 'Error', message })}
+      />
 
       {/* Item-by-item return (entries with products, not on promise) */}
       <ReturnItemsDialog

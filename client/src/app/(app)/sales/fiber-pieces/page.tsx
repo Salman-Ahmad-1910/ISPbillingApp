@@ -3,6 +3,9 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Pencil, Plus, Ruler, Scissors, Search, ShoppingCart, Trash2, Wallet } from 'lucide-react';
+import { useGenericQuery } from '@/hooks/api/use-generic-query';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -34,11 +37,14 @@ import { FIBER_PIECES_PERMISSION } from '@/lib/permission-pages';
 import api from '@/lib/api';
 
 /**
- * Sales > Fiber Pieces. Fiber cable kept by length (whole meters) with a price
- * per meter. "Sell" takes meters off a piece and records a walk-in cash sale
- * that shows on the Sales page like any Point of Sale sale. Returning that sale
- * (fully or partly) puts the meters back on the piece.
+ * Sales > Fiber Pieces. Fiber cable kept by length (meters, decimals allowed)
+ * with a price per meter. "Sell" takes meters off a piece and records a sale
+ * for a walk-in, subscriber, customer or dealer that shows on the Sales page
+ * like any Point of Sale sale. On the Sales page its Return button returns
+ * fiber by length (fully or partly) and the meters go back on the piece.
  */
+
+type BuyerType = 'walkin' | 'subscriber' | 'customer' | 'dealer';
 
 interface FiberPiece {
   id: string;
@@ -49,6 +55,9 @@ interface FiberPiece {
   createdByName?: string;
   createdAt?: string;
 }
+
+/** Meters with up to 2 decimals: 50, 12.5, 7.25. */
+const meters = (n: number) => (Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 const money = (n: number) =>
   (Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -78,6 +87,27 @@ export default function FiberPiecesPage() {
   const [selling, setSelling] = useState<FiberPiece | null>(null);
   const [sellLength, setSellLength] = useState('');
   const [sellBusy, setSellBusy] = useState(false);
+  const [buyerType, setBuyerType] = useState<BuyerType>('walkin');
+  const [buyerId, setBuyerId] = useState<string | null>(null);
+
+  // Buyer lists (same sources as Point of Sale), loaded only while selling.
+  const { data: subscribersData = [] } = useGenericQuery<any>(selling ? 'admin/connections' : null, companyId ?? undefined);
+  const { data: customersData = [] } = useGenericQuery<any>(selling ? 'crm/customers' : null, companyId ?? undefined);
+  const { data: dealersData = [] } = useGenericQuery<any>(selling ? 'dealers' : null, companyId ?? undefined);
+  const buyerOptions = useMemo(() => {
+    const list = (v: unknown) => (Array.isArray(v) ? v : []) as any[];
+    if (buyerType === 'subscriber') {
+      return list(subscribersData).map((s) => ({ id: String(s.id), name: s.name || 'Unnamed', secondary: s.internetId || s.address || '' }));
+    }
+    if (buyerType === 'customer') {
+      return list(customersData).map((c) => ({ id: String(c.id), name: c.name || 'Unnamed', secondary: c.phone || c.email || '' }));
+    }
+    if (buyerType === 'dealer') {
+      return list(dealersData).map((d) => ({ id: String(d.id), name: d.name || 'Unnamed', secondary: d.phone || d.contact || '' }));
+    }
+    return [];
+  }, [buyerType, subscribersData, customersData, dealersData]);
+  const buyerName = buyerOptions.find((o) => o.id === buyerId)?.name ?? '';
 
   // Delete confirm
   const [deleting, setDeleting] = useState<FiberPiece | null>(null);
@@ -129,10 +159,10 @@ export default function FiberPiecesPage() {
   const soldOfEditing = editing ? Math.max(0, editing.totalLength - editing.remainingLength) : 0;
   const formError = !name.trim()
     ? 'Enter the fiber name.'
-    : !Number.isInteger(lengthNum) || lengthNum < 1
-      ? 'Length must be a whole number of meters (at least 1).'
-      : editing && lengthNum < soldOfEditing
-        ? `Length cannot be less than the ${soldOfEditing} m already sold.`
+    : !(lengthNum > 0)
+      ? 'Length must be greater than 0 (decimals like 12.5 are fine).'
+      : editing && lengthNum + 0.0001 < soldOfEditing
+        ? `Length cannot be less than the ${meters(soldOfEditing)} m already sold.`
         : price === '' || Number.isNaN(priceNum) || priceNum < 0
           ? 'Enter the price per meter.'
           : '';
@@ -147,7 +177,7 @@ export default function FiberPiecesPage() {
         toast({ title: 'Updated', description: `${body.name} has been updated.` });
       } else {
         await api.post('/fiber-pieces', body);
-        toast({ title: 'Added', description: `${body.name} (${body.totalLength} m) has been added.` });
+        toast({ title: 'Added', description: `${body.name} (${meters(body.totalLength)} m) has been added.` });
       }
       setFormOpen(false);
       await refresh();
@@ -162,6 +192,8 @@ export default function FiberPiecesPage() {
   const openSell = (p: FiberPiece) => {
     setSelling(p);
     setSellLength('');
+    setBuyerType('walkin');
+    setBuyerId(null);
   };
 
   const sellNum = Number(sellLength);
@@ -170,20 +202,26 @@ export default function FiberPiecesPage() {
     ? ''
     : sellLength === ''
       ? ''
-      : !Number.isInteger(sellNum) || sellNum < 1
-        ? 'Length must be a whole number of meters (at least 1).'
-        : sellNum > selling.remainingLength
-          ? `Only ${selling.remainingLength} m is left.`
+      : !(sellNum > 0)
+        ? 'Length must be greater than 0 (decimals like 12.5 are fine).'
+        : sellNum > selling.remainingLength + 0.0001
+          ? `Only ${meters(selling.remainingLength)} m is left.`
           : '';
+  const needsBuyer = buyerType !== 'walkin' && !buyerId;
 
   const sellPiece = async () => {
-    if (!selling || sellLength === '' || sellError) return;
+    if (!selling || sellLength === '' || sellError || needsBuyer) return;
     setSellBusy(true);
     try {
-      await api.post(`/fiber-pieces/${selling.id}/sell`, { length: sellNum });
+      await api.post(`/fiber-pieces/${selling.id}/sell`, {
+        length: sellNum,
+        customerType: buyerType,
+        customerId: buyerType === 'walkin' ? '' : buyerId,
+        customerName: buyerType === 'walkin' ? '' : buyerName,
+      });
       toast({
         title: 'Sold',
-        description: `${sellNum} m of ${selling.name} sold for PKR ${money(sellTotal)}. The sale is on the Sales page.`,
+        description: `${meters(sellNum)} m of ${selling.name} sold${buyerName && buyerType !== 'walkin' ? ` to ${buyerName}` : ''} for PKR ${money(sellTotal)}. The sale is on the Sales page.`,
       });
       setSelling(null);
       await refresh();
@@ -240,7 +278,7 @@ export default function FiberPiecesPage() {
           icon={<Scissors className="h-5 w-5" />}
           gradient="from-emerald-500 to-green-600"
           label="Meters in Stock"
-          value={`${totalMeters.toLocaleString()} m`}
+          value={`${meters(totalMeters)} m`}
           valueClass="text-emerald-600 dark:text-emerald-400"
         />
         <StatCard
@@ -305,7 +343,7 @@ export default function FiberPiecesPage() {
                       <TableRow key={p.id}>
                         <TableCell className="text-muted-foreground">{i + 1}</TableCell>
                         <TableCell className="font-medium">{p.name}</TableCell>
-                        <TableCell className="text-right">{p.totalLength.toLocaleString()} m</TableCell>
+                        <TableCell className="text-right">{meters(p.totalLength)} m</TableCell>
                         <TableCell>
                           <div className="flex items-center gap-2">
                             <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
@@ -315,7 +353,7 @@ export default function FiberPiecesPage() {
                               />
                             </div>
                             <span className={`whitespace-nowrap text-sm font-semibold ${out ? 'text-red-600' : ''}`}>
-                              {out ? 'Sold out' : `${p.remainingLength.toLocaleString()} m`}
+                              {out ? 'Sold out' : `${meters(p.remainingLength)} m`}
                             </span>
                           </div>
                         </TableCell>
@@ -369,7 +407,7 @@ export default function FiberPiecesPage() {
             <DialogTitle>{editing ? 'Edit Fiber Piece' : 'Add Fiber Piece'}</DialogTitle>
             <DialogDescription>
               {editing
-                ? `Already sold: ${soldOfEditing} m. Remaining will be the new length minus what is sold.`
+                ? `Already sold: ${meters(soldOfEditing)} m. Remaining will be the new length minus what is sold.`
                 : 'Enter the fiber name, its length and the price per meter.'}
             </DialogDescription>
           </DialogHeader>
@@ -381,7 +419,7 @@ export default function FiberPiecesPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label htmlFor="fp-length">Length (m)</Label>
-                <Input id="fp-length" type="number" min={1} step={1} value={length} onChange={(e) => setLength(e.target.value)} placeholder="500" />
+                <Input id="fp-length" type="number" min={0.01} step="0.01" value={length} onChange={(e) => setLength(e.target.value)} placeholder="e.g. 500 or 120.5" />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="fp-price">Price per meter (PKR)</Label>
@@ -412,34 +450,74 @@ export default function FiberPiecesPage() {
           <DialogHeader>
             <DialogTitle>Sell Fiber</DialogTitle>
             <DialogDescription>
-              {selling ? `${selling.name} · ${selling.remainingLength.toLocaleString()} m available · PKR ${money(selling.pricePerMeter)} per meter` : ''}
+              {selling ? `${selling.name} · ${meters(selling.remainingLength)} m available · PKR ${money(selling.pricePerMeter)} per meter` : ''}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {/* Who is buying: walk-in, or a subscriber / customer / dealer (like Point of Sale). */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[150px_1fr]">
+              <div className="space-y-2">
+                <Label>Sell to</Label>
+                <Select
+                  value={buyerType}
+                  onValueChange={(v) => {
+                    setBuyerType(v as BuyerType);
+                    setBuyerId(null);
+                  }}
+                >
+                  <SelectTrigger id="fp-buyer-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="walkin">Walk-in</SelectItem>
+                    <SelectItem value="subscriber">Subscriber</SelectItem>
+                    <SelectItem value="customer">Customer</SelectItem>
+                    <SelectItem value="dealer">Dealer</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {buyerType !== 'walkin' && (
+                <div className="space-y-2">
+                  <Label>{buyerType === 'subscriber' ? 'Subscriber' : buyerType === 'customer' ? 'Customer' : 'Dealer'}</Label>
+                  <SearchableSelect
+                    value={buyerId}
+                    onValueChange={setBuyerId}
+                    options={buyerOptions}
+                    placeholder={`Select ${buyerType}...`}
+                    searchPlaceholder={`Search ${buyerType}s...`}
+                  />
+                </div>
+              )}
+            </div>
             <div className="space-y-2">
               <Label htmlFor="fp-sell-length">Length (m)</Label>
               <Input
                 id="fp-sell-length"
                 type="number"
-                min={1}
-                step={1}
+                min={0.01}
+                step="0.01"
                 max={selling?.remainingLength}
                 value={sellLength}
                 onChange={(e) => setSellLength(e.target.value)}
-                placeholder="e.g. 50"
-                autoFocus
+                placeholder="e.g. 50 or 12.5"
               />
               {sellError && <p className="text-sm text-red-600">{sellError}</p>}
             </div>
             <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 dark:border-emerald-900 dark:bg-emerald-950/40">
               <span className="text-sm text-muted-foreground">
-                Total{sellLength && !sellError ? ` (${sellNum} m x PKR ${money(selling?.pricePerMeter ?? 0)})` : ''}
+                Total{sellLength && !sellError ? ` (${meters(sellNum)} m x PKR ${money(selling?.pricePerMeter ?? 0)})` : ''}
               </span>
               <span className="text-xl font-bold text-emerald-700 dark:text-emerald-400">
                 PKR {money(sellError ? 0 : sellTotal)}
               </span>
             </div>
-            <p className="text-xs text-muted-foreground">Recorded as a walk-in cash sale on the Sales page.</p>
+            <p className="text-xs text-muted-foreground">
+              {buyerType === 'walkin'
+                ? 'Recorded as a walk-in cash sale on the Sales page.'
+                : needsBuyer
+                  ? `Select the ${buyerType} to sell to.`
+                  : `Recorded as a cash sale to ${buyerName} on the Sales page.`}
+            </p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setSelling(null)} disabled={sellBusy}>
@@ -447,7 +525,7 @@ export default function FiberPiecesPage() {
             </Button>
             <Button
               onClick={sellPiece}
-              disabled={sellBusy || sellLength === '' || !!sellError}
+              disabled={sellBusy || sellLength === '' || !!sellError || needsBuyer}
               className="bg-gradient-to-r from-emerald-500 to-green-600 text-white hover:from-emerald-600 hover:to-green-700"
             >
               {sellBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
