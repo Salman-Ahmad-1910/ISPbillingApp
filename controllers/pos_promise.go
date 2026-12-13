@@ -204,6 +204,11 @@ func CreatePOSPromise(c *gin.Context) {
 			utils.ErrorResponse(c, http.StatusBadRequest, pe.msg, nil)
 			return
 		}
+		var fe *fiberPieceInputError
+		if errors.As(err, &fe) {
+			utils.ErrorResponse(c, http.StatusBadRequest, fe.msg, nil)
+			return
+		}
 		// Anything not raised as a validation failure is a real fault: log it
 		// with its cause so the failure is traceable instead of only surfacing
 		// Postgres' "transaction aborted" follow-on error.

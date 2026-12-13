@@ -82,6 +82,12 @@ type posSaleItem struct {
 	WthTax        float64   `json:"wthTax"`
 	SerialNumber  string    `json:"serialNumber"`
 	Model         string    `json:"model"`
+	// A fiber piece sold by the meter from the POS (Inventory > Fiber Pieces):
+	// FiberPieceID is set, Length is the meters (2 decimals), Quantity is 1 and
+	// Price is the whole line amount (meters x price per meter).
+	FiberPieceID  *uuid.UUID `json:"fiberPieceId,omitempty"`
+	Length        float64    `json:"length,omitempty"`
+	PricePerMeter float64    `json:"pricePerMeter,omitempty"`
 }
 
 type installmentRequest struct {
@@ -135,11 +141,17 @@ func CreatePOSSale(c *gin.Context) {
 		})
 	}
 
+	// A cart of only fiber pieces is the same entry the Fiber Pieces page
+	// makes (sale type fiber_piece, returned by length).
+	if allPOSItemsFiber(req.Items) {
+		sale.SaleType = models.SaleTypeFiberPiece
+	}
+
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		return recordPOSSale(tx, companyID, &sale, req.Items)
 	})
 	if err != nil {
-		utils.ErrorResponse(c, 500, "Failed to record sale", err.Error())
+		fiberPieceErrorResponse(c, err, "Failed to record sale")
 		return
 	}
 
@@ -154,10 +166,18 @@ func CreatePOSSale(c *gin.Context) {
 // slices or touch stock.
 func recordPOSSale(tx *gorm.DB, companyID uuid.UUID, sale *models.Sale, items []posSaleItem) error {
 	sale.CompanyID = companyID
+	// Fiber piece lines take meters off their piece instead of product stock.
+	productItems, fiberLines, err := preparePOSFiberLines(tx, companyID, sale, items)
+	if err != nil {
+		return err
+	}
 	if err := tx.Create(sale).Error; err != nil {
 		return err
 	}
-	return consumeSaleStock(tx, companyID, items)
+	if err := finishPOSFiberLines(tx, companyID, sale, fiberLines); err != nil {
+		return err
+	}
+	return consumeSaleStock(tx, companyID, productItems)
 }
 
 // consumeSaleStock keeps the legacy product-level stock counters in sync with
@@ -297,7 +317,15 @@ func CreateInstallmentSale(c *gin.Context) {
 
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		sale.CompanyID = companyID
+		// Fiber piece lines take meters off their piece instead of product stock.
+		productItems, fiberLines, err := preparePOSFiberLines(tx, companyID, &sale, req.Items)
+		if err != nil {
+			return err
+		}
 		if err := tx.Create(&sale).Error; err != nil {
+			return err
+		}
+		if err := finishPOSFiberLines(tx, companyID, &sale, fiberLines); err != nil {
 			return err
 		}
 
@@ -344,13 +372,13 @@ func CreateInstallmentSale(c *gin.Context) {
 		// Keep the legacy product stock counters in sync. Purchase and
 		// vendor-invoice records are static; sold quantity is tracked by the
 		// sale_items rows.
-		if err := consumeSaleStock(tx, companyID, req.Items); err != nil {
+		if err := consumeSaleStock(tx, companyID, productItems); err != nil {
 			return err
 		}
 		return nil
 	})
 	if err != nil {
-		utils.ErrorResponse(c, 500, "Failed to record installment sale", err.Error())
+		fiberPieceErrorResponse(c, err, "Failed to record installment sale")
 		return
 	}
 

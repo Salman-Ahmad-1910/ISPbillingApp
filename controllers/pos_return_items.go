@@ -185,6 +185,9 @@ func ReturnPOSSaleItems(c *gin.Context) {
 					strconv.Itoa(item.Quantity) + " pieces of that line)"}
 			}
 			restore := models.SaleItem{ProductID: item.ProductID, Quantity: qty}
+			// The line id lets a fiber piece line (sold from the POS together
+			// with products) put back its exact meters, not "qty" meters.
+			restore.ID = item.ID
 			if len(sns) > 0 {
 				restore.SerialNumber = item.SerialNumber
 			}

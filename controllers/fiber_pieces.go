@@ -18,7 +18,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Sales > Fiber Pieces: fiber cable kept by length (meters, up to 2 decimals)
+// Inventory > Fiber Pieces: fiber cable kept by length (meters, up to 2 decimals)
 // with a price per meter. Selling records a POS sale (sale_type fiber_piece)
 // for a walk-in, subscriber, customer or dealer and takes the meters off the
 // piece; the sale can later be returned fully or partly by length.
@@ -41,6 +41,9 @@ type fiberPieceSellRequest struct {
 
 type fiberPieceReturnRequest struct {
 	Length float64 `json:"length"`
+	// Which fiber line of the sale (FiberPieceSale id). A POS sale can carry
+	// several fiber pieces; when empty the first line with meters left is used.
+	LinkID string `json:"linkId"`
 }
 
 // fiberPieceInputError is a user mistake (400), not a server failure.
@@ -344,15 +347,38 @@ func GetFiberPieceSale(c *gin.Context) {
 		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid sale id", nil)
 		return
 	}
-	var link models.FiberPieceSale
+	var links []models.FiberPieceSale
 	if err := config.DB.Scopes(models.TenantScope(companyID)).
-		Where("sale_id = ?", saleID).First(&link).Error; err != nil {
+		Where("sale_id = ?", saleID).Order("created_at ASC").Find(&links).Error; err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "Failed to load the fiber details", err.Error())
+		return
+	}
+	if len(links) == 0 {
 		utils.ErrorResponse(c, http.StatusNotFound, "This sale has no fiber details", nil)
 		return
 	}
+	type linkView struct {
+		models.FiberPieceSale
+		RemainingLength float64 `json:"remainingLength"`
+	}
+	views := make([]linkView, 0, len(links))
+	first := -1
+	for i, l := range links {
+		left := roundLength(math.Max(0, l.Length-l.ReturnedLength))
+		views = append(views, linkView{FiberPieceSale: l, RemainingLength: left})
+		if first < 0 && left > 0 {
+			first = i
+		}
+	}
+	if first < 0 {
+		first = 0
+	}
+	// link / remainingLength: the first line (older clients); links: every
+	// fiber line of the sale (a POS sale can sell several pieces).
 	utils.SuccessResponse(c, "Fiber sale", gin.H{
-		"link":            link,
-		"remainingLength": roundLength(math.Max(0, link.Length-link.ReturnedLength)),
+		"link":            links[first],
+		"remainingLength": views[first].RemainingLength,
+		"links":           views,
 	})
 }
 
@@ -412,23 +438,58 @@ func ReturnFiberPieceSale(c *gin.Context) {
 		if sale.Status == "replaced" {
 			return &fiberPieceInputError{"A replaced sale cannot be returned."}
 		}
-		var link models.FiberPieceSale
+		if sale.Status == "hold" {
+			return &fiberPieceInputError{"A hold bill cannot be returned. Delete the hold bill instead."}
+		}
+		if sale.SaleType != models.SaleTypeFiberPiece {
+			// Fiber sold together with products is returned with the item
+			// return (the whole fiber line) like the other products.
+			return &fiberPieceInputError{"This sale is returned with the normal Return, not by length."}
+		}
+		var links []models.FiberPieceSale
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Scopes(models.TenantScope(companyID)).
-			Where("sale_id = ?", sale.ID).First(&link).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return &fiberPieceInputError{"This sale has no fiber details to return by length."}
-			}
+			Where("sale_id = ?", sale.ID).Order("created_at ASC").Find(&links).Error; err != nil {
 			return err
 		}
+		if len(links) == 0 {
+			return &fiberPieceInputError{"This sale has no fiber details to return by length."}
+		}
+		// The chosen fiber line, or the first one with meters left.
+		pick := -1
+		wantID := strings.TrimSpace(req.LinkID)
+		metersLeftInSale := 0.0
+		for i, l := range links {
+			left := roundLength(l.Length - l.ReturnedLength)
+			metersLeftInSale += math.Max(0, left)
+			if pick >= 0 {
+				continue
+			}
+			if wantID != "" {
+				if l.ID.String() == wantID {
+					pick = i
+				}
+			} else if left > 0 {
+				pick = i
+			}
+		}
+		if pick < 0 {
+			if wantID != "" {
+				return &fiberPieceInputError{"That fiber line is not part of this sale."}
+			}
+			return &fiberPieceInputError{"All of this fiber has already been returned."}
+		}
+		link := links[pick]
 		left := roundLength(link.Length - link.ReturnedLength)
 		if left <= 0 {
 			return &fiberPieceInputError{"All of this fiber has already been returned."}
 		}
 		if req.Length > left+lengthEps {
-			return &fiberPieceInputError{"Only " + fmtLength(left) + " m of this sale can be returned"}
+			return &fiberPieceInputError{"Only " + fmtLength(left) + " m of " + link.PieceName + " can be returned"}
 		}
-		allReturned = math.Abs(req.Length-left) <= lengthEps
+		lineReturned := math.Abs(req.Length-left) <= lengthEps
+		// The whole sale is back once this return takes its last meters.
+		allReturned = math.Abs(req.Length-roundLength(metersLeftInSale)) <= lengthEps
 		amount := roundPOSMoney(req.Length * link.PricePerMeter)
 		if allReturned || amount > sale.TotalAmount {
 			amount = roundPOSMoney(sale.TotalAmount) // whatever is left of the sale
@@ -453,8 +514,11 @@ func ReturnFiberPieceSale(c *gin.Context) {
 			if it.ID != link.SaleItemID {
 				continue
 			}
-			updates := map[string]interface{}{"price": newTotal}
-			if !allReturned {
+			updates := map[string]interface{}{"price": roundPOSMoney(math.Max(0, it.Price-amount))}
+			if len(links) == 1 {
+				updates["price"] = newTotal // one line: it is the sale total
+			}
+			if !lineReturned {
 				updates["product_name"] = link.PieceName + " - " + fmtLength(stillSold) + " m"
 			}
 			if err := tx.Model(&models.SaleItem{}).Where("id = ?", it.ID).Updates(updates).Error; err != nil {
@@ -540,4 +604,115 @@ func restoreFiberPieceLength(tx *gorm.DB, companyID, pieceID uuid.UUID, saleItem
 		return false, err
 	}
 	return true, nil
+}
+
+// posFiberLine is a POS cart line that sells meters of a fiber piece, kept
+// between preparing the sale line and linking it once the sale is saved.
+type posFiberLine struct {
+	index         int // position in sale.Items
+	piece         models.FiberPiece
+	length        float64
+	pricePerMeter float64
+}
+
+func isPOSFiberItem(it posSaleItem) bool {
+	return it.FiberPieceID != nil && *it.FiberPieceID != uuid.Nil
+}
+
+// allPOSItemsFiber reports whether every line of a POS cart is a fiber piece.
+func allPOSItemsFiber(items []posSaleItem) bool {
+	if len(items) == 0 {
+		return false
+	}
+	for _, it := range items {
+		if !isPOSFiberItem(it) {
+			return false
+		}
+	}
+	return true
+}
+
+// preparePOSFiberLines turns the fiber piece lines of a POS sale into the same
+// sale line the Fiber Pieces page writes ("<name> - <meters> m", quantity 1,
+// price = the line amount), after locking each piece and checking it still has
+// the meters. sale.Items must line up one to one with items. It returns the
+// normal product lines (for product stock) and the fiber lines to link with
+// finishPOSFiberLines once the sale has been created.
+func preparePOSFiberLines(tx *gorm.DB, companyID uuid.UUID, sale *models.Sale, items []posSaleItem) ([]posSaleItem, []posFiberLine, error) {
+	products := make([]posSaleItem, 0, len(items))
+	var lines []posFiberLine
+	// Meters asked per piece, so two lines of one piece cannot oversell it.
+	asked := map[uuid.UUID]float64{}
+	for i, it := range items {
+		if !isPOSFiberItem(it) {
+			products = append(products, it)
+			continue
+		}
+		if i >= len(sale.Items) {
+			return nil, nil, errors.New("sale lines do not match the cart")
+		}
+		length := roundLength(it.Length)
+		if length <= 0 {
+			return nil, nil, &fiberPieceInputError{"Enter the meters to sell for " + it.ProductName}
+		}
+		var piece models.FiberPiece
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Scopes(models.TenantScope(companyID)).
+			First(&piece, "id = ?", *it.FiberPieceID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, nil, &fiberPieceInputError{"Fiber piece " + it.ProductName + " was not found"}
+			}
+			return nil, nil, err
+		}
+		asked[piece.ID] = roundLength(asked[piece.ID] + length)
+		if asked[piece.ID] > piece.RemainingLength+lengthEps {
+			return nil, nil, &fiberPieceInputError{"Only " + fmtLength(piece.RemainingLength) + " m of " + piece.Name + " is left"}
+		}
+		amount := roundPOSMoney(it.Price)
+		if amount < 0 {
+			return nil, nil, &fiberPieceInputError{"Price cannot be negative"}
+		}
+		perMeter := it.PricePerMeter
+		if perMeter <= 0 {
+			perMeter = amount / length
+		}
+		perMeter = roundPOSMoney(perMeter)
+
+		line := &sale.Items[i]
+		line.ProductID = piece.ID
+		line.ProductName = piece.Name + " - " + fmtLength(length) + " m"
+		line.Quantity = 1
+		line.Price = amount
+		if line.OriginalPrice <= 0 {
+			line.OriginalPrice = roundPOSMoney(length * piece.PricePerMeter)
+		}
+		line.SerialNumber = ""
+		line.Model = ""
+		lines = append(lines, posFiberLine{index: i, piece: piece, length: length, pricePerMeter: perMeter})
+	}
+	return products, lines, nil
+}
+
+// finishPOSFiberLines writes the FiberPieceSale link for each fiber line of a
+// saved sale and takes the meters off the piece, like SellFiberPiece does.
+func finishPOSFiberLines(tx *gorm.DB, companyID uuid.UUID, sale *models.Sale, lines []posFiberLine) error {
+	for _, l := range lines {
+		link := models.FiberPieceSale{
+			FiberPieceID:  l.piece.ID,
+			PieceName:     l.piece.Name,
+			SaleID:        sale.ID,
+			SaleItemID:    sale.Items[l.index].ID,
+			Length:        l.length,
+			PricePerMeter: l.pricePerMeter,
+		}
+		link.CompanyID = companyID
+		if err := tx.Create(&link).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&models.FiberPiece{}).Where("id = ?", l.piece.ID).
+			Update("remaining_length", gorm.Expr("GREATEST(remaining_length - ?, 0)", l.length)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

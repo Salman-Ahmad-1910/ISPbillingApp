@@ -51,7 +51,11 @@ import { SerialEntriesTable } from '@/components/shared/serial-entries';
 
 interface CartItem {
     product: Product;
+    // Units, or meters (2 decimals) for a fiber piece.
     quantity: number;
+    // What the cashier is typing in a fiber piece's meters box (e.g. "12."),
+    // so a half-typed decimal is not lost; cleared on blur.
+    qtyText?: string;
     price: number; // editable unit selling price (defaults to product.price)
     selectedSNs: string[];
     selectedModels: string[];
@@ -75,6 +79,12 @@ function purchasedModels(product: any): string[] {
         .map((s: string) => s.trim())
         .filter(Boolean);
 }
+
+// Fiber pieces (Inventory > Fiber Pieces) are sold here by the meter: their
+// "stock" is the meters left and their price is the price per meter.
+const isFiberProduct = (product: any): boolean => !!product?.isFiberPiece;
+const roundMeters = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+const fmtMeters = (n: number) => roundMeters(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 interface DropdownItem {
     id: string;
@@ -444,6 +454,15 @@ export default function POSPage() {
     const canCollectPayment = canPage('order-detail');
 
     const { data: purchasedProducts = [] } = useGenericQuery<any>('inventory/purchased-products', companyId ?? undefined);
+    // Same query key as the Fiber Pieces page, so a piece added there shows here.
+    const { data: fiberPieces = [] } = useQuery({
+        queryKey: ['fiber-pieces', companyId],
+        enabled: !!companyId,
+        queryFn: async () => {
+            const res = await api.get('/fiber-pieces');
+            return (res.data?.data ?? []) as any[];
+        },
+    });
     const { data: customersData = [] } = useGenericQuery<any>('crm/customers', companyId ?? undefined);
     const { data: dealersData = [] } = useGenericQuery<any>('dealers', companyId ?? undefined);
     const { data: subscribersData = [] } = useGenericQuery<any>('admin/connections', companyId ?? undefined);
@@ -699,8 +718,22 @@ const selectedInternetId = useMemo(() => {
                 purchaseItemId: normalized.purchaseItemId,
             });
         }
-        return Array.from(byName.values());
-    }, [purchasedProducts]);
+        // Fiber pieces come after the products and are never merged with them.
+        const fiber = (Array.isArray(fiberPieces) ? fiberPieces : []).map((f: any) => ({
+            id: String(f.id),
+            ids: [String(f.id)],
+            purchaseItemId: `fiber-${f.id}`,
+            name: f.name,
+            price: Number(f.pricePerMeter) || 0,
+            stock: roundMeters(Number(f.remainingLength) || 0),
+            taxPercent: 0,
+            image: '',
+            serialNumber: '',
+            model: '',
+            isFiberPiece: true,
+        }));
+        return [...Array.from(byName.values()), ...fiber];
+    }, [purchasedProducts, fiberPieces]);
 
     const filteredProducts = useMemo(() => {
         // Must match the Stock page exactly, otherwise a product that is visibly
@@ -762,6 +795,23 @@ const selectedInternetId = useMemo(() => {
         }
 
         const existingItem = cart.find(item => item.product.id === productId);
+        if (isFiberProduct(product)) {
+            // Each click adds 1 m (or whatever is left); exact meters are typed in the cart.
+            const current = existingItem?.quantity ?? 0;
+            if (current >= product.stock) {
+                setOrderResult({
+                    type: 'error',
+                    title: 'Stock Limit Reached',
+                    description: `Only ${fmtMeters(product.stock)} m of ${product.name} is left.`,
+                });
+                return;
+            }
+            const next = roundMeters(Math.min(current + 1, product.stock));
+            setCart(currentCart => existingItem
+                ? currentCart.map(item => item.product.id === productId ? { ...item, quantity: next, qtyText: undefined } : item)
+                : [...currentCart, { product, quantity: next, price: product.price, selectedSNs: [], selectedModels: [] }]);
+            return;
+        }
         if (existingItem && existingItem.quantity >= product.stock) {
             setOrderResult({
                 type: 'error',
@@ -778,6 +828,26 @@ const selectedInternetId = useMemo(() => {
 
     const removeFromCart = (productId: string) => {
         setCart(currentCart => currentCart.filter(item => item.product.id !== productId));
+    }
+
+    // Meters box of a fiber piece line: decimals allowed, capped at what is left.
+    const updateFiberMeters = (productId: string, raw: string) => {
+        const product = posProducts.find(p => p.id === productId);
+        if (!product) return;
+        let meters = roundMeters(parseFloat(raw));
+        let text = raw;
+        if (raw !== '' && !isNaN(meters) && meters > product.stock) {
+            setOrderResult({
+                type: 'error',
+                title: 'Stock Limit Exceeded',
+                description: `Only ${fmtMeters(product.stock)} m of ${product.name} is left.`,
+            });
+            meters = product.stock;
+            text = String(product.stock);
+        }
+        setCart(currentCart => currentCart.map(item => item.product.id === productId
+            ? { ...item, qtyText: text, quantity: isNaN(meters) || meters < 0 ? 0 : meters }
+            : item));
     }
 
     const updateCartQuantity = (productId: string, quantity: number) => {
@@ -908,6 +978,23 @@ const selectedInternetId = useMemo(() => {
     // selected SN (quantity 1 each), while serial-less products send a single
     // quantity-based line. This matches what the POS backend consumes.
     const buildExpandedItems = (item: CartItem) => {
+        if (isFiberProduct(item.product)) {
+            // One line for the meters, the same entry the Fiber Pieces page makes.
+            const meters = roundMeters(item.quantity);
+            return [{
+                productId: item.product.id,
+                fiberPieceId: item.product.id,
+                productName: item.product.name,
+                quantity: 1,
+                length: meters,
+                pricePerMeter: item.price,
+                price: Math.round(item.price * meters * 100) / 100,
+                originalPrice: Math.round(item.product.price * meters * 100) / 100,
+                taxPercent: 0,
+                serialNumber: '',
+                model: '',
+            }];
+        }
         const sns = item.selectedSNs.length > 0 ? item.selectedSNs : purchasedSNs(item.product);
         const models = item.selectedModels.length > 0 ? item.selectedModels : [];
         if (sns.length === 0) {
@@ -938,6 +1025,17 @@ const selectedInternetId = useMemo(() => {
     // before the bill can be completed or held. Model selection is optional.
     const validateSelectedSNs = () => {
         for (const item of cart) {
+            if (isFiberProduct(item.product)) {
+                if (!(roundMeters(item.quantity) > 0)) {
+                    setOrderResult({
+                        type: 'error',
+                        title: 'Enter the meters',
+                        description: `Enter how many meters of ${item.product.name} to sell (e.g. 12.5).`,
+                    });
+                    return false;
+                }
+                continue;
+            }
             const sns = purchasedSNs(item.product);
             if (sns.length === 0) continue;
             if (item.quantity !== item.selectedSNs.length) {
@@ -1003,6 +1101,7 @@ const selectedInternetId = useMemo(() => {
             queryClient.invalidateQueries({ queryKey: ['pos/sales'] });
             queryClient.invalidateQueries({ queryKey: ['inventory/purchased-products', companyId] });
             queryClient.invalidateQueries({ queryKey: ['inventory/products', companyId] });
+            queryClient.invalidateQueries({ queryKey: ['fiber-pieces'] });
             queryClient.invalidateQueries({ queryKey: ['billing/payments'] });
             queryClient.invalidateQueries({ queryKey: ['dashboard'] });
 
@@ -1091,6 +1190,7 @@ const selectedInternetId = useMemo(() => {
             queryClient.invalidateQueries({ queryKey: ['pos/promises'] });
             queryClient.invalidateQueries({ queryKey: ['inventory/purchased-products', companyId] });
             queryClient.invalidateQueries({ queryKey: ['inventory/products', companyId] });
+            queryClient.invalidateQueries({ queryKey: ['fiber-pieces'] });
             queryClient.invalidateQueries({ queryKey: ['dashboard'] });
 
             setOrderResult({
@@ -1207,6 +1307,7 @@ const selectedInternetId = useMemo(() => {
             queryClient.invalidateQueries({ queryKey: ['pos/sales'] });
             queryClient.invalidateQueries({ queryKey: ['inventory/purchased-products', companyId] });
             queryClient.invalidateQueries({ queryKey: ['inventory/products', companyId] });
+            queryClient.invalidateQueries({ queryKey: ['fiber-pieces'] });
 
             setOrderResult({
                 type: 'success',
@@ -1316,7 +1417,7 @@ const selectedInternetId = useMemo(() => {
                                     return (
                                     <Card key={product.purchaseItemId || product.id} className="overflow-hidden cursor-pointer group/product transition-all duration-300 hover:-translate-y-1 hover:shadow-lg" onClick={() => addToCart(product.id)}>
                                         <div className="aspect-square bg-muted relative">
-                                            {canDelete && (
+                                            {canDelete && !isFiberProduct(product) && (
                                             <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
                                                     <Button
@@ -1348,7 +1449,7 @@ const selectedInternetId = useMemo(() => {
                                             )}
                                         {product.stock > 0 && (
                                             <Badge variant="secondary" className="absolute top-1 right-1 text-xs">
-                                                Stock: {product.stock}
+                                                Stock: {isFiberProduct(product) ? `${fmtMeters(product.stock)} m` : product.stock}
                                             </Badge>
                                         )}
                                         {product.stock === 0 && (
@@ -1362,7 +1463,7 @@ const selectedInternetId = useMemo(() => {
                                     </div>
                                     <div className="p-2 text-center">
                                         <h4 className="font-medium text-sm truncate">{product.name}</h4>
-                                        <p className="text-xs font-semibold">PKR {product.price.toLocaleString()}</p>
+                                        <p className="text-xs font-semibold">PKR {product.price.toLocaleString()}{isFiberProduct(product) ? ' / m' : ''}</p>
                                         {(() => {
                                           const sns = purchasedSNs(product);
                                           if (sns.length === 0) return null;
@@ -1686,7 +1787,7 @@ const selectedInternetId = useMemo(() => {
                                                 <p className="font-medium truncate" title={item.product.name}>{item.product.name}</p>
                                                 <div className="flex items-center gap-3 mt-1 flex-wrap">
                                                     <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                                                        Price
+                                                        {isFiberProduct(item.product) ? 'Price / m' : 'Price'}
                                                         <Input
                                                             type="number"
                                                             value={item.price}
@@ -1696,6 +1797,22 @@ const selectedInternetId = useMemo(() => {
                                                             step="any"
                                                         />
                                                     </label>
+                                                    {isFiberProduct(item.product) ? (
+                                                    <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                                                        Meters
+                                                        <Input
+                                                            type="number"
+                                                            value={item.qtyText ?? String(item.quantity)}
+                                                            onChange={(e) => updateFiberMeters(item.product.id, e.target.value)}
+                                                            onBlur={() => setCart(currentCart => currentCart.map(it => it.product.id === item.product.id ? { ...it, qtyText: undefined } : it))}
+                                                            className="h-8 w-20"
+                                                            min="0"
+                                                            step="0.01"
+                                                            max={item.product.stock}
+                                                        />
+                                                        <span className="whitespace-nowrap">of {fmtMeters(item.product.stock)} m</span>
+                                                    </label>
+                                                    ) : (
                                                     <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                                                         Qty
                                                         <Input
@@ -1707,6 +1824,7 @@ const selectedInternetId = useMemo(() => {
                                                             max={item.product.stock}
                                                         />
                                                     </label>
+                                                    )}
                                                 </div>
                                                 <div className="mt-2 grid grid-cols-1 gap-2 items-start">
                                                     <SNSSelect
@@ -1730,8 +1848,9 @@ const selectedInternetId = useMemo(() => {
                                                 </div>
                                             </div>
                                             <div className="flex flex-col items-end gap-2">
-                                                <p className="font-medium">PKR {(item.price * item.quantity).toLocaleString()}</p>
+                                                <p className="font-medium">PKR {(Math.round(item.price * item.quantity * 100) / 100).toLocaleString()}</p>
                                                 <div className="flex items-center gap-1">
+                                                    {!isFiberProduct(item.product) && (
                                                     <DropdownMenu>
                                                         <DropdownMenuTrigger asChild>
                                                             <Button variant="ghost" size="icon" className="h-8 w-8">
@@ -1745,6 +1864,7 @@ const selectedInternetId = useMemo(() => {
                                                             </DropdownMenuItem>
                                                         </DropdownMenuContent>
                                                     </DropdownMenu>
+                                                    )}
                                                     <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive transition-all duration-300 hover:scale-110 hover:bg-destructive/10" onClick={() => removeFromCart(item.product.id)}>
                                                         <Trash2 className="h-4 w-4" />
                                                     </Button>

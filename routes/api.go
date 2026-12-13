@@ -259,7 +259,7 @@ func SetupRoutes(r *gin.Engine) {
 			fiberJointing.POST("/:id/payment", middleware.RequirePageCrudAction(config.DB, middleware.FiberJointingPermission, "update"), controllers.CollectFiberJointing)
 		}
 
-		// Sales > Fiber Pieces: fiber kept by length with a price per meter.
+		// Inventory > Fiber Pieces: fiber kept by length with a price per meter.
 		// Add / Edit / Delete use the page's Create / Update / Delete children;
 		// Sell takes meters off a piece, so it needs Update.
 		fiberPieces := protected.Group("/fiber-pieces")

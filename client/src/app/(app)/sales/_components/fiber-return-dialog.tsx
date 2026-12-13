@@ -30,6 +30,7 @@ export interface FiberReturnSale {
 }
 
 interface FiberSaleLink {
+  id?: string;
   pieceName: string;
   length: number;
   returnedLength: number;
@@ -52,8 +53,11 @@ export function FiberReturnDialog({
   onReturned: (info: { meters: number; amount: number; allReturned: boolean }) => void;
   onError: (message: string) => void;
 }) {
-  const [link, setLink] = useState<FiberSaleLink | null>(null);
-  const [left, setLeft] = useState(0);
+  // A sale from the POS can carry several fiber pieces; one is returned at a time.
+  const [links, setLinks] = useState<(FiberSaleLink & { remainingLength: number })[]>([]);
+  const [linkIndex, setLinkIndex] = useState(0);
+  const link: FiberSaleLink | null = links[linkIndex] ?? null;
+  const left = links[linkIndex]?.remainingLength ?? 0;
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [length, setLength] = useState('');
@@ -62,7 +66,8 @@ export function FiberReturnDialog({
   useEffect(() => {
     if (!sale) return;
     let cancelled = false;
-    setLink(null);
+    setLinks([]);
+    setLinkIndex(0);
     setLoadError('');
     setLength('');
     setLoading(true);
@@ -71,10 +76,15 @@ export function FiberReturnDialog({
       .then((res) => {
         if (cancelled) return;
         const data = res.data?.data ?? {};
-        const l = data.link as FiberSaleLink | undefined;
-        const remaining = Number(data.remainingLength) || 0;
-        setLink(l ?? null);
-        setLeft(remaining);
+        const list: (FiberSaleLink & { remainingLength: number })[] = Array.isArray(data.links)
+          ? data.links.map((l: any) => ({ ...l, remainingLength: Number(l.remainingLength) || 0 }))
+          : data.link
+            ? [{ ...data.link, remainingLength: Number(data.remainingLength) || 0 }]
+            : [];
+        const first = Math.max(0, list.findIndex((l) => l.remainingLength > 0));
+        setLinks(list);
+        setLinkIndex(first);
+        const remaining = list[first]?.remainingLength ?? 0;
         setLength(remaining > 0 ? String(remaining) : '');
       })
       .catch((err) => {
@@ -104,7 +114,7 @@ export function FiberReturnDialog({
     try {
       const res = await api.post(
         `/fiber-pieces/sales/${sale.id}/return${companyId ? `?companyId=${companyId}` : ''}`,
-        { length: num },
+        { length: num, linkId: link.id },
       );
       const data = res.data?.data ?? {};
       onReturned({
@@ -154,6 +164,28 @@ export function FiberReturnDialog({
                 <p className="font-semibold text-blue-600">{meters(left)} m</p>
               </div>
             </div>
+            {links.length > 1 && (
+              <div className="space-y-2">
+                <Label htmlFor="fiber-return-piece">Fiber piece</Label>
+                <select
+                  id="fiber-return-piece"
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  value={linkIndex}
+                  onChange={(e) => {
+                    const i = Number(e.target.value);
+                    setLinkIndex(i);
+                    const r = links[i]?.remainingLength ?? 0;
+                    setLength(r > 0 ? String(r) : '');
+                  }}
+                >
+                  {links.map((l, i) => (
+                    <option key={l.id ?? i} value={i}>
+                      {l.pieceName} · {meters(l.remainingLength)} m left
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <p className="text-sm">
               <span className="font-medium">{link.pieceName}</span>
               <span className="text-muted-foreground"> · PKR {pkr(link.pricePerMeter)} per meter</span>
@@ -178,7 +210,7 @@ export function FiberReturnDialog({
               <span className="text-xl font-bold text-blue-700 dark:text-blue-400">PKR {pkr(refund)}</span>
             </div>
             <p className="text-xs text-muted-foreground">
-              The meters go back on the fiber piece. Returning all {meters(left)} m marks the sale as returned.
+              The meters go back on the fiber piece. The sale is marked returned once all its fiber is back.
             </p>
           </div>
         ) : null}

@@ -137,7 +137,6 @@ const navItems: NavItemGroup[] = [
       { title: 'Installment Plans', href: '/sales/installment-plans', icon: FileCog, allowedRoles: ['admin', 'manager'] },
       { title: 'Point of Sale', href: '/inventory/pos', icon: ShoppingCart, allowedRoles: ['admin', 'manager', 'dealer'] },
       { title: 'Fiber Jointing', href: '/fiber-jointing', icon: Cable, allowedRoles: ['admin', 'manager', 'dealer', 'sub_dealer', 'staff'] },
-      { title: 'Fiber Pieces', href: '/sales/fiber-pieces', icon: Ruler, allowedRoles: ['admin', 'manager', 'dealer', 'sub_dealer', 'staff'] },
     ],
   },
   {
@@ -181,6 +180,7 @@ const navItems: NavItemGroup[] = [
       { title: 'Purchase', href: '/inventory/purchases', icon: ArrowLeftRight, allowedRoles: ['admin', 'manager'] },
       { title: 'Inventory Status', href: '/inventory/statuses', icon: Activity, allowedRoles: ['admin', 'manager'] },
       { title: 'Stock', href: '/inventory/stock', icon: Warehouse, allowedRoles: ['admin', 'manager'] },
+      { title: 'Fiber Pieces', href: '/inventory/fiber-pieces', icon: Ruler, allowedRoles: ['admin', 'manager', 'dealer', 'sub_dealer', 'staff'] },
     ],
   },
   {

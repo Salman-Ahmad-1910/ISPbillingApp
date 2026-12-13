@@ -2,12 +2,12 @@ package models
 
 import "github.com/google/uuid"
 
-// SaleTypeFiberPiece tags a sale made from the Sales > Fiber Pieces page. It is
-// listed with the normal POS sales; its Return button returns fiber by length.
+// SaleTypeFiberPiece tags a sale made from the Inventory > Fiber Pieces page (or a
+// POS cart of only fiber pieces). It is listed with the normal POS sales; its Return button returns fiber by length.
 const SaleTypeFiberPiece = "fiber_piece"
 
 // FiberPiece is a roll / piece of fiber cable kept in stock by length (meters,
-// up to 2 decimals) and sold by the meter from the Sales > Fiber Pieces page.
+// up to 2 decimals) and sold by the meter from the Fiber Pieces page or the POS.
 //
 // OLD (first version): lengths were whole meters (int) and a sale line stored
 // the meters as its quantity. Lengths are now decimal and each sale's exact
