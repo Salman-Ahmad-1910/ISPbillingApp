@@ -65,6 +65,16 @@ interface SaleReturnRecord {
   }[];
 }
 
+// A fiber piece line of a sale (from GET /fiber-pieces/sales/:id).
+interface FiberLineInfo {
+  saleItemId: string;
+  pieceName: string;
+  pricePerMeter: number;
+  remainingLength: number;
+}
+
+const fmtM = (n: number) => (Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+
 const money = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(n) || 0);
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -84,8 +94,8 @@ export function canReturnItems(sale: ReturnableSale): boolean {
     && !sale.promiseInfo
     && !sale.promisePayment
     && sale.saleType !== 'fiber_jointing'
-    // Fiber Pieces sales are returned by length (FiberReturnDialog).
-    && sale.saleType !== 'fiber_piece'
+    // OLD: Fiber Pieces sales had their own return popup; fiber lines are now
+    // returned here by meters, like the other products.
     && !sale.isInstallment
     && !['hold', 'returned', 'replaced'].includes(String(sale.status || ''));
 }
@@ -152,10 +162,55 @@ export function ReturnItemsDialog({ sale, companyId, onClose, onReturned, onErro
   const [step, setStep] = useState<'pick' | 'qty'>('pick');
   const [selected, setSelected] = useState<string[]>([]);
   const [qty, setQty] = useState<Record<string, number>>({});
+  // Meters typed for fiber lines, as text so "12." is not lost while typing.
+  const [meters, setMeters] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
+  // Fiber piece lines are returned by meters. A sale without fiber answers 404.
+  const { data: fiberLines = {} } = useQuery({
+    queryKey: ['fiber-pieces/sales', sale?.id, Number(sale?.returnedAmount) || 0],
+    enabled: !!sale?.id,
+    queryFn: async () => {
+      try {
+        const res = await api.get(`/fiber-pieces/sales/${sale!.id}`, { params: companyId ? { companyId } : undefined });
+        const list: any[] = res.data?.data?.links ?? [];
+        const map: Record<string, FiberLineInfo> = {};
+        list.forEach((l) => {
+          map[String(l.saleItemId)] = {
+            saleItemId: String(l.saleItemId),
+            pieceName: l.pieceName,
+            pricePerMeter: Number(l.pricePerMeter) || 0,
+            remainingLength: Number(l.remainingLength) || 0,
+          };
+        });
+        return map;
+      } catch {
+        return {} as Record<string, FiberLineInfo>;
+      }
+    },
+  });
+  const fiberOf = (item: ReturnableSaleItem): FiberLineInfo | undefined => fiberLines[item.id];
+  const metersOf = (item: ReturnableSaleItem) => {
+    const f = fiberOf(item);
+    if (!f) return 0;
+    const raw = meters[item.id];
+    const v = raw === undefined ? f.remainingLength : Number(raw);
+    return isNaN(v) ? 0 : Math.min(Math.max(0, round2(v)), f.remainingLength);
+  };
+  // Amount a fiber return refunds: meters x price per meter, or the rest of the line.
+  const fiberAmount = (item: ReturnableSaleItem) => {
+    const f = fiberOf(item);
+    if (!f) return 0;
+    const m = metersOf(item);
+    const linePrice = Number(item.price) || 0;
+    if (m >= f.remainingLength - 0.0001) return linePrice;
+    return Math.min(linePrice, round2(m * f.pricePerMeter));
+  };
+  const lineAmount = (item: ReturnableSaleItem) =>
+    fiberOf(item) ? fiberAmount(item) : round2((Number(item.price) || 0) * qtyOf(item));
+
   const items = sale?.items || [];
-  const reset = () => { setStep('pick'); setSelected([]); setQty({}); setSaving(false); };
+  const reset = () => { setStep('pick'); setSelected([]); setQty({}); setMeters({}); setSaving(false); };
   const close = () => { if (saving) return; reset(); onClose(); };
 
   const toggle = (id: string) =>
@@ -179,7 +234,7 @@ export function ReturnItemsDialog({ sale, companyId, onClose, onReturned, onErro
     let subtotal = 0;
     let tax = 0;
     chosen.forEach((item) => {
-      const amount = round2((Number(item.price) || 0) * qtyOf(item));
+      const amount = lineAmount(item);
       subtotal += amount;
       tax += round2(amount * (Number(item.taxPercent) || 0) / 100);
     });
@@ -190,15 +245,21 @@ export function ReturnItemsDialog({ sale, companyId, onClose, onReturned, onErro
     const total = round2(subtotal + tax - discount);
     return { subtotal: round2(subtotal), tax: round2(tax), discount, total, newTotal: Math.max(0, round2((Number(sale.totalAmount) || 0) - total)) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sale, chosen.length, selected, qty]);
+  }, [sale, chosen.length, selected, qty, meters, fiberLines]);
+
+  const badFiber = chosen.some((item) => fiberOf(item) && !(metersOf(item) > 0));
 
   const submit = async () => {
-    if (!sale || chosen.length === 0) return;
+    if (!sale || chosen.length === 0 || badFiber) return;
     setSaving(true);
     try {
       const res = await api.post(
         `/pos/sales/${sale.id}/return-items`,
-        { items: chosen.map((item) => ({ saleItemId: item.id, quantity: qtyOf(item) })) },
+        {
+          items: chosen.map((item) => (fiberOf(item)
+            ? { saleItemId: item.id, quantity: 1, length: metersOf(item) }
+            : { saleItemId: item.id, quantity: qtyOf(item) })),
+        },
         { params: companyId ? { companyId } : undefined },
       );
       const updated = res.data?.data?.sale;
@@ -224,7 +285,7 @@ export function ReturnItemsDialog({ sale, companyId, onClose, onReturned, onErro
           <DialogDescription>
             {step === 'pick'
               ? 'Click the items the customer is returning, then press Select.'
-              : 'Enter how many pieces of each item are returned, then press Return.'}
+              : 'Enter how many pieces (or meters of fiber) of each item are returned, then press Return.'}
             {sale && <> · {sale.subscriberName || 'Walk-in'}{sale.date ? ` · ${new Date(sale.date).toLocaleDateString()}` : ''}</>}
           </DialogDescription>
         </DialogHeader>
@@ -274,6 +335,35 @@ export function ReturnItemsDialog({ sale, companyId, onClose, onReturned, onErro
                 {chosen.map((item) => {
                   const max = Number(item.quantity) || 1;
                   const sns = serialsOf(item);
+                  const fiber = fiberOf(item);
+                  if (fiber) {
+                    return (
+                      <TableRow key={item.id}>
+                        <TableCell>
+                          <div className="font-medium">{fiber.pieceName}</div>
+                          <div className="text-xs text-muted-foreground">PKR {money(fiber.pricePerMeter)} per meter</div>
+                        </TableCell>
+                        <TableCell className="text-right">{fmtM(fiber.remainingLength)} m</TableCell>
+                        <TableCell>
+                          <Input
+                            type="number"
+                            min={0.01}
+                            step="0.01"
+                            max={fiber.remainingLength}
+                            value={meters[item.id] ?? String(fiber.remainingLength)}
+                            onChange={(e) => setMeters((cur) => ({ ...cur, [item.id]: e.target.value }))}
+                            className="h-8"
+                          />
+                          <p className="mt-0.5 text-[10px] text-muted-foreground">
+                            {Number(meters[item.id]) > fiber.remainingLength + 0.0001
+                              ? `Only ${fmtM(fiber.remainingLength)} m can be returned`
+                              : 'Meters, decimals allowed'}
+                          </p>
+                        </TableCell>
+                        <TableCell className="text-right">PKR {money(fiberAmount(item))}</TableCell>
+                      </TableRow>
+                    );
+                  }
                   return (
                     <TableRow key={item.id}>
                       <TableCell>
@@ -323,7 +413,7 @@ export function ReturnItemsDialog({ sale, companyId, onClose, onReturned, onErro
           ) : (
             <>
               <Button variant="outline" onClick={() => setStep('pick')} disabled={saving}>Back</Button>
-              <Button variant="destructive" onClick={submit} disabled={saving || chosen.length === 0} className="min-w-28">
+              <Button variant="destructive" onClick={submit} disabled={saving || chosen.length === 0 || badFiber} className="min-w-28">
                 {saving ? <><Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> Returning...</> : 'Return'}
               </Button>
             </>

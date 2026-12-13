@@ -18,7 +18,11 @@ import (
 
 // Partial (item) returns of a POS sale.
 //
-//	POST /pos/sales/:id/return-items   { items: [{ saleItemId, quantity }] }
+//	POST /pos/sales/:id/return-items   { items: [{ saleItemId, quantity, length }] }
+//
+// A fiber piece line (it has a FiberPieceSale link) is returned by meters:
+// "length" says how many (decimals allowed, 0 = all that is left). The meters
+// go back on the piece and the line keeps the rest ("<name> - <m> m").
 //	GET  /pos/sales/:id/returns        return history of a sale
 //
 // The existing POST /pos/sales/:id/return (whole sale) is unchanged.
@@ -33,6 +37,17 @@ import (
 type returnItemRequest struct {
 	SaleItemID string `json:"saleItemId"`
 	Quantity   int    `json:"quantity"`
+	// Meters to return for a fiber piece line (decimals allowed); 0 returns
+	// all the meters still sold on that line.
+	Length float64 `json:"length"`
+}
+
+// fiberLineReturn is the part of a fiber piece line being returned by length.
+type fiberLineReturn struct {
+	link   models.FiberPieceSale
+	length float64
+	amount float64
+	whole  bool // every meter still sold on the line comes back
 }
 
 type returnItemsRequest struct {
@@ -116,9 +131,8 @@ func ReturnPOSSaleItems(c *gin.Context) {
 			return &errReturnInput{"A replaced sale cannot be returned."}
 		case sale.IsInstallment:
 			return &errReturnInput{"Installment sales must be managed through their installment plan."}
-		case sale.SaleType == models.SaleTypeFiberPiece:
-			// Fiber is returned by length from the Sales page Return button.
-			return &errReturnInput{"Return fiber by length using the Return button."}
+		// OLD: Fiber Pieces sales were refused here and returned only from the
+		// fiber return popup; now fiber lines are returned by meters here too.
 		case sale.PromisePayment || sale.SaleType == models.SaleTypeFiberJointing:
 			return &errReturnInput{"This entry has no products to return."}
 		}
@@ -131,6 +145,18 @@ func ReturnPOSSaleItems(c *gin.Context) {
 		if promiseCount > 0 {
 			return &errReturnInput{"Sales on promise can only be returned in full."}
 		}
+
+		// Fiber piece lines (sold from the POS) are returned by meters.
+		var links []models.FiberPieceSale
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("company_id = ? AND sale_id = ?", companyID, sale.ID).Find(&links).Error; err != nil {
+			return err
+		}
+		linkByItem := make(map[uuid.UUID]models.FiberPieceSale, len(links))
+		for _, l := range links {
+			linkByItem[l.SaleItemID] = l
+		}
+		fiberReturns := map[uuid.UUID]*fiberLineReturn{}
 
 		byID := make(map[uuid.UUID]*models.SaleItem, len(items))
 		itemsSubtotal := 0.0
@@ -150,6 +176,30 @@ func ReturnPOSSaleItems(c *gin.Context) {
 			item, found := byID[id]
 			if !found {
 				return &errReturnInput{"An item does not belong to this sale"}
+			}
+			if link, isFiber := linkByItem[id]; isFiber {
+				if _, seen := fiberReturns[id]; seen {
+					return &errReturnInput{item.ProductName + " is listed twice in the return"}
+				}
+				left := roundLength(link.Length - link.ReturnedLength)
+				if left <= 0 {
+					return &errReturnInput{"All of " + link.PieceName + " has already been returned"}
+				}
+				length := roundLength(r.Length)
+				if length <= 0 {
+					length = left
+				}
+				if length > left+lengthEps {
+					return &errReturnInput{"Only " + fmtLength(left) + " m of " + link.PieceName + " can be returned"}
+				}
+				fr := &fiberLineReturn{link: link, length: length, whole: length >= left-lengthEps}
+				fr.amount = roundPOSMoney(length * link.PricePerMeter)
+				if fr.whole || fr.amount > item.Price {
+					fr.amount = roundPOSMoney(item.Price) // what is left of the line
+				}
+				fiberReturns[id] = fr
+				order = append(order, id)
+				continue
 			}
 			if r.Quantity < 1 {
 				return &errReturnInput{"Return quantity must be at least 1 for " + item.ProductName}
@@ -176,6 +226,33 @@ func ReturnPOSSaleItems(c *gin.Context) {
 
 		for _, id := range order {
 			item := byID[id]
+			if fr, isFiber := fiberReturns[id]; isFiber {
+				// Meters back on the piece (even if it was deleted later).
+				if err := tx.Unscoped().Model(&models.FiberPiece{}).
+					Where("id = ? AND company_id = ?", fr.link.FiberPieceID, companyID).
+					Update("remaining_length", gorm.Expr("remaining_length + ?", fr.length)).Error; err != nil {
+					return err
+				}
+				if err := tx.Model(&models.FiberPieceSale{}).Where("id = ?", fr.link.ID).
+					Update("returned_length", roundLength(fr.link.ReturnedLength+fr.length)).Error; err != nil {
+					return err
+				}
+				tax := roundPOSMoney(fr.amount * item.TaxPercent / 100)
+				subtotal += fr.amount
+				taxTotal += tax
+				saleReturn.Items = append(saleReturn.Items, models.SaleReturnItem{
+					TenantModel: models.TenantModel{CompanyID: companyID},
+					SaleItemID:  item.ID,
+					ProductID:   item.ProductID,
+					ProductName: fr.link.PieceName + " - " + fmtLength(fr.length) + " m",
+					Quantity:    1,
+					Price:       fr.amount,
+					TaxPercent:  item.TaxPercent,
+					TaxAmount:   tax,
+					Amount:      fr.amount,
+				})
+				continue
+			}
 			qty := wanted[id]
 			sns := parsePOSsoldSNs(item.SerialNumber, item.Quantity)
 			if len(sns) > 0 && qty != item.Quantity {
@@ -233,6 +310,30 @@ func ReturnPOSSaleItems(c *gin.Context) {
 		remainingLines := 0
 		for i := range items {
 			item := &items[i]
+			if fr, isFiber := fiberReturns[item.ID]; isFiber {
+				if fr.whole {
+					if err := tx.Delete(&models.SaleItem{}, "id = ?", item.ID).Error; err != nil {
+						return err
+					}
+					continue
+				}
+				remainingLines++
+				stillSold := roundLength(fr.link.Length - fr.link.ReturnedLength - fr.length)
+				newPrice := roundPOSMoney(item.Price - fr.amount)
+				ratio := 0.0
+				if item.Price > 0 {
+					ratio = newPrice / item.Price
+				}
+				if err := tx.Model(&models.SaleItem{}).Where("id = ?", item.ID).Updates(map[string]interface{}{
+					"price":        newPrice,
+					"product_name": fr.link.PieceName + " - " + fmtLength(stillSold) + " m",
+					"sale_tax":     roundPOSMoney(item.SaleTax * ratio),
+					"wth_tax":      roundPOSMoney(item.WthTax * ratio),
+				}).Error; err != nil {
+					return err
+				}
+				continue
+			}
 			qty := wanted[item.ID]
 			if qty == 0 {
 				remainingLines++
