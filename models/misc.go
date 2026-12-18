@@ -2,6 +2,7 @@ package models
 
 import (
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -34,6 +35,8 @@ type Complaint struct {
 // first assignee, so the single- and multi-assignee fields never disagree no
 // matter which one the client sent.
 func (c *Complaint) BeforeSave(tx *gorm.DB) error {
+	c.stampResolvedAt(tx)
+
 	ids := splitComplaintAssigneeIDs(c.AssignedToIDs)
 
 	if len(ids) == 0 && c.AssignedToID != nil {
@@ -52,6 +55,52 @@ func (c *Complaint) BeforeSave(tx *gorm.DB) error {
 	primary, _ := uuid.Parse(ids[0])
 	c.AssignedToID = &primary
 	return nil
+}
+
+// complaintPKT is Pakistan time (GMT+5). models cannot import utils (utils
+// imports models), so the zone is declared here as well.
+var complaintPKT = time.FixedZone("PKT", 5*60*60)
+
+// IsComplaintResolved reports whether a complaint status counts as solved.
+func IsComplaintResolved(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "done", "resolved", "closed":
+		return true
+	}
+	return false
+}
+
+// stampResolvedAt records when a complaint was solved, so reports can filter
+// by resolved date. The first time a complaint moves into a solved status it
+// gets the current Pakistan time; later saves keep that original time even if
+// the client sends the field empty. Reopening a complaint clears it.
+func (c *Complaint) stampResolvedAt(tx *gorm.DB) {
+	if !IsComplaintResolved(c.Status) {
+		c.ResolvedAt = ""
+		return
+	}
+	if strings.TrimSpace(c.ResolvedAt) != "" {
+		return
+	}
+
+	if c.ID != uuid.Nil {
+		var prev struct {
+			Status     string
+			ResolvedAt string
+		}
+		tx.Session(&gorm.Session{NewDB: true}).
+			Model(&Complaint{}).
+			Select("status, resolved_at").
+			Where("id = ?", c.ID).
+			Limit(1).
+			Scan(&prev)
+		if IsComplaintResolved(prev.Status) && strings.TrimSpace(prev.ResolvedAt) != "" {
+			c.ResolvedAt = prev.ResolvedAt
+			return
+		}
+	}
+
+	c.ResolvedAt = time.Now().In(complaintPKT).Format(time.RFC3339)
 }
 
 // splitComplaintAssigneeIDs cleans a comma-separated assignee list, dropping

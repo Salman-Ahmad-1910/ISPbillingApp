@@ -1,5 +1,25 @@
 import type { Complaint } from './types';
 
+/** Statuses that count as a solved complaint. */
+export const RESOLVED_COMPLAINT_STATUSES = ['done', 'resolved', 'closed'];
+
+/** True when the complaint has been solved (done / resolved / closed). */
+export function isComplaintResolved(status?: string | null): boolean {
+  return RESOLVED_COMPLAINT_STATUSES.includes(String(status || '').toLowerCase());
+}
+
+/**
+ * When the complaint was solved. The server stamps resolvedAt the first time a
+ * complaint is marked solved; complaints solved before that existed fall back
+ * to their last update time. Empty for complaints that are not solved.
+ */
+export function getComplaintResolvedDate(
+  complaint?: Pick<Complaint, 'status' | 'resolvedAt' | 'updatedAt'> | null
+): string {
+  if (!complaint || !isComplaintResolved(complaint.status)) return '';
+  return complaint.resolvedAt || complaint.updatedAt || '';
+}
+
 /** Splits the stored comma-separated assignee list into unique, non-empty IDs. */
 export function parseAssigneeIds(value?: string | null): string[] {
   if (!value) return [];

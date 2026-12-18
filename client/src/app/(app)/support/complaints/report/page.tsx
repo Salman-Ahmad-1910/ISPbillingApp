@@ -4,14 +4,28 @@ import { useState, useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { FileText, Eye, Download, Printer, BarChart3, AlertCircle, CheckCircle2, Clock, ArrowLeft } from 'lucide-react';
+import { FileText, Eye, Download, Printer, BarChart3, AlertCircle, CheckCircle2, Clock, ArrowLeft, RotateCcw, UserCheck } from 'lucide-react';
 import { useCompany } from '@/context/company-context';
 import { useGenericQuery } from '@/hooks/api/use-generic-query';
 import api from '@/lib/api';
 import type { Complaint, Staff, RecoveryOfficer } from '@/lib/types';
-import { getComplaintAssigneeIds } from '@/lib/complaints';
+import { getComplaintAssigneeIds, getComplaintResolvedDate, isComplaintResolved } from '@/lib/complaints';
+import { COMPLAINT_STATUSES, STATUS_LABELS } from '../_components/complaint-status';
+
+/** "2026-12-01" -> "01 Dec 2026" */
+const formatDay = (ymd: string) =>
+  new Date(ymd + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+/** Date and time a complaint was solved, or "---". */
+const formatDateTime = (raw?: string) => {
+  if (!raw) return '---';
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return '---';
+  return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
 
 const statusColors: Record<string, string> = {
   'open': 'bg-yellow-100 text-yellow-800',
@@ -42,6 +56,14 @@ export default function ComplaintReportPage() {
 
   const [category, setCategory] = useState('All');
   const [status, setStatus] = useState('All');
+  // dateBasis: which date From/To apply to. "resolved" = the day the complaint
+  // was solved (only solved complaints match), "created" = the day it was opened.
+  const [dateBasis, setDateBasis] = useState<'resolved' | 'created'>('resolved');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  // Staff (from the HR Staff page). When set, only complaints solved by that
+  // staff member are shown.
+  const [staffId, setStaffId] = useState('All');
   const [showReport, setShowReport] = useState(false);
   const [showInvoice, setShowInvoice] = useState(false);
 
@@ -60,33 +82,102 @@ export default function ComplaintReportPage() {
   const kpiData = useMemo(() => [
     { title: 'Total Complaints', value: complaints.length, icon: BarChart3, gradient: 'from-blue-500 to-cyan-600' },
     { title: 'Open', value: complaints.filter(r => r.status === 'open').length, icon: AlertCircle, gradient: 'from-amber-500 to-orange-600' },
-    { title: 'In Progress', value: complaints.filter(r => r.status === 'in-progress').length, icon: Clock, gradient: 'from-violet-500 to-purple-600' },
-    { title: 'Resolved', value: complaints.filter(r => r.status === 'resolved' || r.status === 'done' || r.status === 'closed').length, icon: CheckCircle2, gradient: 'from-emerald-500 to-green-600' },
+    { title: 'On Hold', value: complaints.filter(r => r.status === 'on-hold').length, icon: Clock, gradient: 'from-violet-500 to-purple-600' },
+    { title: 'Resolved', value: complaints.filter(r => isComplaintResolved(r.status)).length, icon: CheckCircle2, gradient: 'from-emerald-500 to-green-600' },
   ], [complaints]);
+
+  const sortedStaff = useMemo(
+    () => [...(staff as Staff[])].sort((a, b) => (a.name || '').localeCompare(b.name || '')),
+    [staff]
+  );
 
   const filteredData = useMemo(() => {
     if (!showReport) return [];
-    return complaints.filter((r) => {
-      if (category !== 'All' && r.category !== category) return false;
-      if (status !== 'All' && r.status !== status) return false;
-      return true;
+    const from = fromDate ? new Date(fromDate + 'T00:00:00') : null;
+    const to = toDate ? new Date(toDate + 'T23:59:59.999') : null;
+
+    return complaints
+      .filter((r) => {
+        if (category !== 'All' && r.category !== category) return false;
+        if (status !== 'All' && r.status !== status) return false;
+
+        if (staffId !== 'All') {
+          if (!isComplaintResolved(r.status)) return false;
+          if (!getComplaintAssigneeIds(r).includes(staffId)) return false;
+        }
+
+        if (from || to) {
+          const raw = dateBasis === 'resolved' ? getComplaintResolvedDate(r) : r.createdAt;
+          if (!raw) return false;
+          const d = new Date(raw);
+          if (isNaN(d.getTime())) return false;
+          if (from && d < from) return false;
+          if (to && d > to) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ka = (dateBasis === 'resolved' ? getComplaintResolvedDate(a) : '') || a.createdAt || '';
+        const kb = (dateBasis === 'resolved' ? getComplaintResolvedDate(b) : '') || b.createdAt || '';
+        return new Date(kb).getTime() - new Date(ka).getTime();
+      });
+  }, [complaints, showReport, category, status, staffId, dateBasis, fromDate, toDate]);
+
+  const resolvedCount = useMemo(
+    () => filteredData.filter((r) => isComplaintResolved(r.status)).length,
+    [filteredData]
+  );
+
+  // How many of the shown complaints each staff member solved.
+  const staffSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    filteredData.forEach((r) => {
+      if (!isComplaintResolved(r.status)) return;
+      getComplaintAssigneeIds(r).forEach((id) => counts.set(id, (counts.get(id) || 0) + 1));
     });
-  }, [complaints, showReport, category, status]);
+    return [...counts.entries()]
+      .map(([id, count]) => ({ id, name: operatorMap[id] || 'Unknown', count }))
+      .sort((a, b) => b.count - a.count);
+  }, [filteredData, operatorMap]);
+
+  // Plain-English description of the active filters, shown on screen and in print.
+  const filterSummary = useMemo(() => {
+    const parts: string[] = [];
+    const what = dateBasis === 'resolved' ? 'Resolved' : 'Opened';
+    if (fromDate && toDate) parts.push(`${what} from ${formatDay(fromDate)} to ${formatDay(toDate)}`);
+    else if (toDate) parts.push(`${what} up to ${formatDay(toDate)}`);
+    else if (fromDate) parts.push(`${what} from ${formatDay(fromDate)} onwards`);
+    if (staffId !== 'All') parts.push(`Solved by ${operatorMap[staffId] || 'selected staff'}`);
+    if (category !== 'All') parts.push(`Category: ${category}`);
+    if (status !== 'All') parts.push(`Status: ${STATUS_LABELS[status] || status}`);
+    return parts.length ? parts.join(' · ') : 'All complaints';
+  }, [dateBasis, fromDate, toDate, staffId, category, status, operatorMap]);
+
+  const handleReset = () => {
+    setCategory('All');
+    setStatus('All');
+    setDateBasis('resolved');
+    setFromDate('');
+    setToDate('');
+    setStaffId('All');
+  };
 
   const handlePrint = () => {
     window.print();
   };
 
   const handleExportCSV = () => {
-    const headers = ['#', 'Subscriber', 'Description', 'Category', 'Status', 'Operator', 'Opened At'];
+    const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['#', 'Subscriber', 'Description', 'Category', 'Status', 'Operator', 'Opened At', 'Resolved At'];
     const rows = filteredData.map((item, i) => [
       i + 1,
-      item.subscriberName,
-      `"${item.description.replace(/"/g, '""')}"`,
-      item.category,
-      item.status,
-      formatAssignees(item),
-      new Date(item.createdAt).toLocaleDateString(),
+      csvCell(item.subscriberName),
+      csvCell(item.description),
+      csvCell(item.category),
+      csvCell(STATUS_LABELS[item.status] || item.status),
+      csvCell(formatAssignees(item)),
+      csvCell(new Date(item.createdAt).toLocaleDateString()),
+      csvCell(formatDateTime(getComplaintResolvedDate(item))),
     ]);
 
     const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -182,6 +273,15 @@ export default function ComplaintReportPage() {
             </div>
           </div>
 
+          <div className="mb-4 flex flex-wrap justify-between gap-2 text-sm">
+            <p className="text-gray-700"><span className="font-semibold">Filters:</span> {filterSummary}</p>
+            <p className="text-gray-700">
+              <span className="font-semibold">Total:</span> {filteredData.length}
+              <span className="mx-2">|</span>
+              <span className="font-semibold">Resolved:</span> {resolvedCount}
+            </p>
+          </div>
+
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="bg-emerald-600 text-white">
@@ -192,12 +292,13 @@ export default function ComplaintReportPage() {
                 <th className="border border-gray-300 p-3 text-xs font-semibold uppercase tracking-wider text-left">Status</th>
                 <th className="border border-gray-300 p-3 text-xs font-semibold uppercase tracking-wider text-left">Operator</th>
                 <th className="border border-gray-300 p-3 text-xs font-semibold uppercase tracking-wider text-left">Opened At</th>
+                <th className="border border-gray-300 p-3 text-xs font-semibold uppercase tracking-wider text-left">Resolved At</th>
               </tr>
             </thead>
             <tbody>
               {filteredData.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="border border-gray-300 p-6 text-center text-gray-500">No complaints found.</td>
+                  <td colSpan={8} className="border border-gray-300 p-6 text-center text-gray-500">No complaints found.</td>
                 </tr>
               ) : (
                 filteredData.map((item, i) => (
@@ -206,9 +307,10 @@ export default function ComplaintReportPage() {
                     <td className="border border-gray-300 p-3 font-semibold">{item.subscriberName}</td>
                     <td className="border border-gray-300 p-3 max-w-xs">{item.description}</td>
                     <td className="border border-gray-300 p-3 capitalize">{item.category}</td>
-                    <td className="border border-gray-300 p-3 capitalize">{item.status}</td>
+                    <td className="border border-gray-300 p-3 capitalize">{STATUS_LABELS[item.status] || item.status}</td>
                     <td className="border border-gray-300 p-3">{formatAssignees(item)}</td>
                     <td className="border border-gray-300 p-3 text-gray-500">{new Date(item.createdAt).toLocaleDateString()}</td>
+                    <td className="border border-gray-300 p-3 text-gray-500">{formatDateTime(getComplaintResolvedDate(item))}</td>
                   </tr>
                 ))
               )}
@@ -329,20 +431,66 @@ export default function ComplaintReportPage() {
                 </SelectTrigger>
                 <SelectContent portal={false}>
                   <SelectItem value="All">All Status</SelectItem>
-                  <SelectItem value="open">Open</SelectItem>
-                  <SelectItem value="in-progress">In Progress</SelectItem>
-                  <SelectItem value="resolved">Resolved</SelectItem>
-                  <SelectItem value="done">Done</SelectItem>
-                  <SelectItem value="closed">Closed</SelectItem>
+                  {COMPLAINT_STATUSES.map((s) => (
+                    <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
+
+            <div className="space-y-2">
+              <Label>Solved By (Staff)</Label>
+              <Select value={staffId} onValueChange={setStaffId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="All Staff" />
+                </SelectTrigger>
+                <SelectContent portal={false}>
+                  <SelectItem value="All">All Staff</SelectItem>
+                  {sortedStaff.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name}{s.designation ? ` (${s.designation})` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Date Based On</Label>
+              <Select value={dateBasis} onValueChange={(v) => setDateBasis(v as 'resolved' | 'created')}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent portal={false}>
+                  <SelectItem value="resolved">Resolved Date</SelectItem>
+                  <SelectItem value="created">Complaint Date (opened)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>From Date</Label>
+              <Input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => setFromDate(e.target.value)} />
+            </div>
+
+            <div className="space-y-2">
+              <Label>To Date</Label>
+              <Input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => setToDate(e.target.value)} />
+            </div>
           </div>
+
+          <p className="mt-3 text-xs text-muted-foreground">
+            Leave <span className="font-medium">From Date</span> empty to see everything up to the To Date.
+            Choosing a staff member shows only the complaints that staff member solved.
+          </p>
 
           <div className="flex mt-6">
             <Button onClick={() => setShowReport(true)} className="w-32 bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-sm hover:shadow-md transition-all duration-300">
               <Eye className="mr-2 h-4 w-4" />
               Show
+            </Button>
+            <Button variant="outline" onClick={handleReset} className="ml-2 gap-2">
+              <RotateCcw className="h-4 w-4" /> Reset
             </Button>
           </div>
         </CardContent>
@@ -351,7 +499,40 @@ export default function ComplaintReportPage() {
       {showReport && (
         <Card className="transition-all duration-300 hover:shadow-md">
           <CardContent className="pt-6">
-            <h2 className="text-xl font-bold mb-4">Complaint History</h2>
+            <h2 className="text-xl font-bold mb-1">Complaint History</h2>
+            <p className="text-sm text-muted-foreground mb-4">{filterSummary}</p>
+
+            <div className="grid gap-3 sm:grid-cols-2 mb-4">
+              <div className="rounded-lg border p-3">
+                <p className="text-xs text-muted-foreground">Complaints Shown</p>
+                <p className="text-2xl font-bold">{filteredData.length}</p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-xs text-muted-foreground">Resolved</p>
+                <p className="text-2xl font-bold text-emerald-600">{resolvedCount}</p>
+              </div>
+            </div>
+
+            {staffId === 'All' && staffSummary.length > 0 && (
+              <div className="mb-4 rounded-lg border p-3">
+                <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                  <UserCheck className="h-4 w-4 text-emerald-600" /> Resolved by Staff
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {staffSummary.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setStaffId(s.id)}
+                      className="rounded-full border px-3 py-1 text-xs hover:bg-emerald-50 hover:border-emerald-300 transition-colors"
+                      title="Show only this staff member's complaints"
+                    >
+                      {s.name}: <span className="font-semibold">{s.count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-2 mb-4">
               <Button variant="outline" size="sm" className="gap-2 transition-all duration-300 hover:shadow-md" onClick={handleExportCSV}>
@@ -373,12 +554,13 @@ export default function ComplaintReportPage() {
                     <TableHead>Status</TableHead>
                     <TableHead>Operator</TableHead>
                     <TableHead>Opened At</TableHead>
+                    <TableHead>Resolved At</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filteredData.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                      <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                         No complaint history found.
                       </TableCell>
                     </TableRow>
@@ -399,11 +581,12 @@ export default function ComplaintReportPage() {
                         </TableCell>
                         <TableCell>
                           <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize ${statusColors[item.status] || 'bg-gray-100 text-gray-800'}`}>
-                            {item.status}
+                            {STATUS_LABELS[item.status] || item.status}
                           </span>
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">{formatAssignees(item)}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{new Date(item.createdAt).toLocaleDateString()}</TableCell>
+                        <TableCell className="text-sm text-muted-foreground">{formatDateTime(getComplaintResolvedDate(item))}</TableCell>
                       </TableRow>
                     ))
                   )}

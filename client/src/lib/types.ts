@@ -432,6 +432,7 @@ export type Complaint = {
   assignedToId?: string;
   assignedToIds?: string;
   createdAt: string;
+  updatedAt?: string;
   resolvedAt?: string;
   companyId: string;
 };
