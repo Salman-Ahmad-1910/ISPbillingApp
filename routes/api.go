@@ -868,6 +868,12 @@ func SetupRoutes(r *gin.Engine) {
 			// applies to PUT/DELETE.
 			controllers.RegisterGenericCRUDGuarded[models.SalaryPayment](hr, "/salary", true,
 				middleware.RequirePageCrud(config.DB, middleware.StaffSalaryPermission))
+			// Paying a salary deducts the staff member's open advances in the same
+			// transaction; the slip lists them. Same permission as the Salary page.
+			salaryWrite := middleware.RequirePageCrud(config.DB, middleware.StaffSalaryPermission)
+			hr.GET("/salary-advances", controllers.GetSalaryAdvances)
+			hr.POST("/salary-pay", salaryWrite, controllers.PaySalary)
+			hr.GET("/salary-slip/:id", controllers.GetSalarySlip)
 			// Advance and Loans (15317) is one page served by two paths.
 			advanceWrite := middleware.RequirePageCrud(config.DB, middleware.AdvanceLoanPermission)
 			controllers.RegisterGenericCRUDGuarded[models.AdvanceLoan](hr, "/advance-loans", true, advanceWrite)

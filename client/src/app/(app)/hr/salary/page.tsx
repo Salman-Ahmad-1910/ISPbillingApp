@@ -12,6 +12,8 @@ import {
     Gift,
     Search,
     Filter,
+    FileText,
+    HandCoins,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/loading-spinner';
 import { Button } from '@/components/ui/button';
@@ -35,6 +37,7 @@ import { Badge } from '@/components/ui/badge';
 import type { Staff, SalaryPayment } from '@/lib/types';
 import { useCompany } from '@/context/company-context';
 import { PaySalaryDialog } from './_components/pay-salary-dialog';
+import { SalarySlipDialog } from './_components/salary-slip-dialog';
 import { useCrudPermissions } from '@/hooks/usePermissions';
 import { STAFF_SALARY_PERMISSION } from '@/lib/permission-pages';
 
@@ -54,6 +57,8 @@ export default function StaffSalaryPage() {
     const [applied, setApplied] = useState<{ month: string; year: number; department: string } | null>(null);
     const [payStaff, setPayStaff] = useState<Staff | null>(null);
     const [isPayOpen, setIsPayOpen] = useState(false);
+    const [slipPaymentId, setSlipPaymentId] = useState<string | null>(null);
+    const [isSlipOpen, setIsSlipOpen] = useState(false);
 
     const { data: staffResponse = [], isLoading: isLoadingStaff } = useGenericQuery<Staff>('hr/staff', companyId ?? undefined);
     const { data: paymentsResponse = [], isLoading: isLoadingPayments } = useGenericQuery<SalaryPayment>(
@@ -80,6 +85,11 @@ export default function StaffSalaryPage() {
     }, [staff, applied]);
 
     const paidStaffIds = useMemo(() => new Set(payments.map((p) => p.staffId)), [payments]);
+    const paymentByStaff = useMemo(() => {
+        const map = new Map<string, SalaryPayment>();
+        payments.forEach((p) => map.set(p.staffId, p));
+        return map;
+    }, [payments]);
 
     const unpaidStaff = useMemo(
         () => filteredStaff.filter((s) => !paidStaffIds.has(s.id)),
@@ -96,7 +106,9 @@ export default function StaffSalaryPage() {
         const unpaidSalary = unpaidStaff.reduce((sum, s) => sum + baseSalary(s), 0);
         const totalDeduction = payments.reduce((sum, p) => sum + (p.deduction || 0), 0);
         const otherAllowance = payments.reduce((sum, p) => sum + (p.otherAllowance || 0), 0);
+        const advanceDeduction = payments.reduce((sum, p) => sum + (p.advanceDeduction || 0), 0);
         return {
+            advanceDeduction,
             totalStaff: filteredStaff.length,
             totalSalary,
             unpaidSalary,
@@ -115,7 +127,8 @@ export default function StaffSalaryPage() {
         { label: 'Total Staff', value: kpis.totalStaff, icon: Users, color: 'text-blue-600', bg: 'bg-blue-100' },
         { label: 'Total Salary', value: formatPKR(kpis.totalSalary), icon: DollarSign, color: 'text-emerald-600', bg: 'bg-emerald-100' },
         { label: 'Salary Unpaid', value: formatPKR(kpis.unpaidSalary), icon: AlertCircle, color: 'text-rose-600', bg: 'bg-rose-100' },
-        { label: 'Total Deduction', value: formatPKR(kpis.totalDeduction), icon: Scale, color: 'text-amber-600', bg: 'bg-amber-100' },
+        { label: 'Advance Deducted', value: formatPKR(kpis.advanceDeduction), icon: HandCoins, color: 'text-orange-600', bg: 'bg-orange-100' },
+        { label: 'Other Deduction', value: formatPKR(kpis.totalDeduction), icon: Scale, color: 'text-amber-600', bg: 'bg-amber-100' },
         { label: 'Other Allowance', value: formatPKR(kpis.otherAllowance), icon: Gift, color: 'text-purple-600', bg: 'bg-purple-100' },
     ];
 
@@ -126,6 +139,11 @@ export default function StaffSalaryPage() {
     const handlePay = (member: Staff) => {
         setPayStaff(member);
         setIsPayOpen(true);
+    };
+
+    const openSlip = (paymentId: string) => {
+        setSlipPaymentId(paymentId);
+        setIsSlipOpen(true);
     };
 
     if (companyId && isLoadingStaff) {
@@ -211,7 +229,7 @@ export default function StaffSalaryPage() {
                 </Card>
             ) : (
                 <>
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
                         {kpiCards.map((metric) => (
                             <div key={metric.label} className="group rounded-xl border bg-card p-4 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg">
                                 <div className="flex items-center justify-between">
@@ -333,7 +351,19 @@ export default function StaffSalaryPage() {
                                                         </TableCell>
                                                         <TableCell>{member.fatherName || '—'}</TableCell>
                                                         <TableCell className="text-right">
-                                                            <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200">Paid</Badge>
+                                                            <div className="flex items-center justify-end gap-2">
+                                                                <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200">Paid</Badge>
+                                                                {paymentByStaff.get(member.id) && (
+                                                                    <Button
+                                                                        size="sm"
+                                                                        variant="outline"
+                                                                        className="h-7 gap-1 px-2"
+                                                                        onClick={() => openSlip(paymentByStaff.get(member.id)!.id)}
+                                                                    >
+                                                                        <FileText className="h-3.5 w-3.5" /> Slip
+                                                                    </Button>
+                                                                )}
+                                                            </div>
                                                         </TableCell>
                                                     </TableRow>
                                                 ))
@@ -353,6 +383,14 @@ export default function StaffSalaryPage() {
                 staff={payStaff}
                 month={applied?.month || month}
                 year={applied?.year || year}
+                onPaid={openSlip}
+            />
+
+            <SalarySlipDialog
+                open={isSlipOpen}
+                onOpenChange={setIsSlipOpen}
+                paymentId={slipPaymentId}
+                staff={staff}
             />
         </>
     );

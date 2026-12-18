@@ -539,12 +539,31 @@ export type SalaryPayment = {
   leaveAllow: number;
   otherAllowance: number;
   deduction: number;
+  /** Staff advance money taken out of this salary. */
+  advanceDeduction?: number;
   netPay: number;
   paymentMode?: string;
   paidAt?: string;
   companyId: string;
   createdAt?: string;
   updatedAt?: string;
+};
+
+/** Advances a salary deducts (or will deduct): GET /hr/salary-advances. */
+export type SalaryAdvanceSummary = {
+  /** Advances the staff took (direction "issue"). */
+  advances: AdvanceLoan[];
+  /** Advance money the staff already returned by hand. */
+  returns: AdvanceLoan[];
+  totalAdvance: number;
+  totalReturned: number;
+  /** Amount taken out of the salary. */
+  deduction: number;
+};
+
+/** A paid salary with the advances it deducted: GET /hr/salary-slip/:id. */
+export type SalarySlip = SalaryAdvanceSummary & {
+  payment: SalaryPayment;
 };
 
 export type Attendance = {
@@ -744,6 +763,8 @@ export type AdvanceLoan = {
   comments: string;
   description: string;
   repaymentStatus: 'pending' | 'partial' | 'completed';
+  /** Set once a salary payment has deducted this advance. */
+  salaryPaymentId?: string | null;
   companyId: string;
   createdAt?: string;
   updatedAt?: string;

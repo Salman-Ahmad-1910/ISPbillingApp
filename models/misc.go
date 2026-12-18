@@ -267,6 +267,36 @@ type AdvanceLoan struct {
 	Comments        string    `gorm:"type:text" json:"comments"`
 	Description     string    `gorm:"type:text;not null" json:"description"`
 	RepaymentStatus string    `gorm:"type:varchar(20);default:'pending'" json:"repaymentStatus"`
+	// SalaryPaymentID is set once this advance has been settled by a salary
+	// payment (deducted from it). Open advances have it NULL.
+	SalaryPaymentID *uuid.UUID `gorm:"type:uuid;index" json:"salaryPaymentId"`
+}
+
+// AdvanceTransactionSalaryDeduction marks the "return" row that a salary
+// payment writes for the advance money it deducted.
+const AdvanceTransactionSalaryDeduction = "salary_deduction"
+
+// BeforeSave keeps the salary link when an advance is edited from the Advance
+// page: the form does not send salaryPaymentId, and the generic update saves
+// every column, so without this an edit would unlink the advance and the next
+// salary would deduct it a second time.
+func (a *AdvanceLoan) BeforeSave(tx *gorm.DB) error {
+	if a.SalaryPaymentID != nil || a.ID == uuid.Nil {
+		return nil
+	}
+	var prev struct {
+		SalaryPaymentID *uuid.UUID
+	}
+	tx.Session(&gorm.Session{NewDB: true}).
+		Model(&AdvanceLoan{}).
+		Select("salary_payment_id").
+		Where("id = ?", a.ID).
+		Limit(1).
+		Scan(&prev)
+	if prev.SalaryPaymentID != nil {
+		a.SalaryPaymentID = prev.SalaryPaymentID
+	}
+	return nil
 }
 
 // SalaryPayment monthly salary payout for a staff member
@@ -281,9 +311,11 @@ type SalaryPayment struct {
 	LeaveAllow     float64   `gorm:"type:decimal(10,2);default:0" json:"leaveAllow"`
 	OtherAllowance float64   `gorm:"type:decimal(10,2);default:0" json:"otherAllowance"`
 	Deduction      float64   `gorm:"type:decimal(10,2);default:0" json:"deduction"`
-	NetPay         float64   `gorm:"type:decimal(10,2);default:0" json:"netPay"`
-	PaymentMode    string    `gorm:"type:varchar(20)" json:"paymentMode"`
-	PaidAt         string    `gorm:"type:varchar(50)" json:"paidAt"`
+	// AdvanceDeduction is the staff advance money taken out of this salary.
+	AdvanceDeduction float64 `gorm:"type:decimal(10,2);default:0" json:"advanceDeduction"`
+	NetPay           float64 `gorm:"type:decimal(10,2);default:0" json:"netPay"`
+	PaymentMode      string  `gorm:"type:varchar(20)" json:"paymentMode"`
+	PaidAt           string  `gorm:"type:varchar(50)" json:"paidAt"`
 }
 
 // InventoryItem POS / Stock management for routers and accessories
