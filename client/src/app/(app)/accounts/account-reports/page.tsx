@@ -146,6 +146,21 @@ export default function AccountReportsPage() {
   const getSubHeadName = (subHeadId: string) => subHeadsList.find(s => s.id === subHeadId)?.subMasterAccount || subHeadId;
   const getTxnTypeName = (txnTypeId: string) => txnTypesList.find(t => t.id === txnTypeId)?.paymentChannel || txnTypeId;
 
+  // Sub heads of the chosen Account Head only. Two heads can each have a sub
+  // head with the same name (e.g. "Food"), so listing every sub head let the
+  // user pick one that belongs to another head and the report came out empty.
+  const filterSubHeadOptions = useMemo(
+    () => (filterHead === 'All' ? subHeadsList : subHeadsList.filter(s => s.masterAccountId === filterHead)),
+    [filterHead, subHeadsList],
+  );
+  const handleFilterHeadChange = (headId: string) => {
+    setFilterHead(headId);
+    if (headId !== 'All' && filterSubHead !== 'All') {
+      const keeps = subHeadsList.some(s => s.id === filterSubHead && s.masterAccountId === headId);
+      if (!keeps) setFilterSubHead('All');
+    }
+  };
+
   // Filtering
   const filteredData = useMemo(() => {
     return entriesList.filter(e => {
@@ -347,7 +362,8 @@ export default function AccountReportsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <div className="space-y-2">
               <Label>Account Head</Label>
-              <Select value={filterHead} onValueChange={setFilterHead}>
+              {/* OLD: onValueChange={setFilterHead} */}
+              <Select value={filterHead} onValueChange={handleFilterHeadChange}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent portal={false}>
                   <SelectItem value="All">All</SelectItem>
@@ -361,7 +377,8 @@ export default function AccountReportsPage() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent portal={false}>
                   <SelectItem value="All">All</SelectItem>
-                  {subHeadsList.map(s => <SelectItem key={s.id} value={s.id}>{s.subMasterAccount}</SelectItem>)}
+                  {/* OLD: {subHeadsList.map(...)} listed sub heads of every head */}
+                  {filterSubHeadOptions.map(s => <SelectItem key={s.id} value={s.id}>{s.subMasterAccount}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
